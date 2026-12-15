@@ -79,15 +79,22 @@ table.est [contenteditable]{outline:none}table.est [contenteditable]:focus{backg
 <div class="layout">
 <aside class="panel">
   <h1>ЛУЧ<span>СТРОЙ</span> ГРУПП</h1>
-  <div class="sub">Генератор коммерческих предложений из Excel-сметы</div>
+  <div class="sub">Генератор КП из сметы Excel или Word: загрузите файл — КП соберётся само</div>
 
   <h2>1. Смета</h2>
-  <div class="drop" id="drop">Перетащите сюда файл .xlsx / .xls / .csv<br>или нажмите, чтобы выбрать</div>
-  <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" hidden>
+  <div class="drop" id="drop">Перетащите сюда смету .xlsx / .xls / .csv / .docx<br>или нажмите, чтобы выбрать файл</div>
+  <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.docx" hidden>
+  <div class="field"><label>Шаблон КП (по файлу подберётся автоматически)</label>
+    <select id="presetSelect">
+      <option value="antifire">ВПВ AntiFire</option>
+      <option value="aero">Аэрозольное пожаротушение</option>
+      <option value="universal">Универсальный монтаж пожарной системы</option>
+    </select></div>
   <div class="btns">
-    <button class="btn ghost" id="btnSample">Пример сметы</button>
-    <button class="btn ghost" id="btnReset">Сбросить всё</button>
+    <button class="btn ghost" id="btnSample">Пример: ВПВ</button>
+    <button class="btn ghost" id="btnSampleAero">Пример: аэрозоль</button>
   </div>
+  <button class="btn ghost" id="btnReset">Сбросить всё</button>
   <div class="status" id="status"></div>
   <div class="mapper" id="mapper"></div>
   <div class="warnbox" id="warnbox"></div>
@@ -126,6 +133,9 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const fmt=n=>(n==null||isNaN(n))?'—':Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2});
 const fmt0=n=>(n==null||isNaN(n))?'—':Math.round(Number(n)).toLocaleString('ru-RU');
+const fmtMoney=n=>(n==null||isNaN(n))?'—':(Math.abs(Number(n)-Math.round(Number(n)))>0.004
+  ?Number(n).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})
+  :Math.round(Number(n)).toLocaleString('ru-RU'));
 function parseNum(v){if(v==null||v==='')return null;if(typeof v==='number')return isFinite(v)?v:null;
   const s=String(v).replace(/ /g,'').replace(/[₽руб]/gi,'').replace(/\s/g,'').replace(',','.');
   const n=parseFloat(s);return isNaN(n)?null:n;}
@@ -182,37 +192,234 @@ const DEFAULTS={
   license:'Лицензия МЧС № Л014-00101-77/00660705 от 29.06.2023',
   address:'117420, г. Москва, ул. Профсоюзная, д. 57, помещ. 1/7', site:'luchsg.ru',
   contactName:'Владимир', phone:'+7 985 889-90-69', email:'kvv@luchsg.ru',
-  director:'Вилков А. В.', manager:'Владимир'
+  director:'Вилков А. В.', manager:'Владимир',
+  preset:'antifire', coverTag:'ПОСТАВКА + МОНТАЖ ПОД КЛЮЧ',
+  painTop:'ВПВ под ключ · AntiFire', painEyebrow:'Почему обычная система дорожает после монтажа',
+  painEqTitle:'Настоящая цена системы',
+  painEqItems:'поставка\n+ монтаж\n+ обслуживание и ремонты\n+ простои и переделки',
+  cmpEyebrow:'AntiFire против стали', cmpCol2:'Стальной трубопровод', cmpCol3:'AntiFire',
+  cmpCards:'50+ | лет заявленного срока эксплуатации\n3 | слоя трубы со стекловолокном\n0 | грунтовки и покраски трубопровода',
+  scopeEyebrow:'Поставка + монтаж', scopePanelEyebrow:'Система в цифрах',
+  scopePanelTitle:'42 точки защиты,\nготовые к работе',
+  passVariant:'qr', passTop:'Включено в предложение', passEyebrow:'Цифровой паспорт объекта',
+  passPanelTitle:'ШПК № 01', passPanelTag:'QR-карточка', passSigns:'',
+  passRows:'Комплектация | 2 рукава · ОП-8 · ОУ-3\nФото после монтажа | приложено\nИспытания | дата в карточке\nСледующая проверка | срок в карточке\nИстория работ | журнал карточки',
+  offerEyebrow:'Одно предложение', stagesTop:'Этапы', stagesEyebrow:'От подтверждения до сдачи',
+  payMode:'advance', pay1Title:'', pay1Text:'', pay2Title:'', pay2Text:'',
+  appendixEyebrow:'Приложение · смета V1', appendixClientLine:''
 };
+
+/* ============ Пресеты услуг ============
+   Один дизайн эталонного КП, три набора текстов страниц 1–7.
+   antifire — эталон ГТЛС (значения берутся из DEFAULTS выше),
+   aero — эталон ООО «СМС», universal — нейтральный монтаж пожарной системы. */
+const PRESET_KEYS=['object','headline','subtitle','coverTag',
+ 'card1v','card1l','card2v','card2l','card3v','card3l','card4v','card4l',
+ 'painTop','painEyebrow','painTitle','painIntro','painText','painNote','painEqTitle','painEqItems',
+ 'cmpEyebrow','cmpTitle','cmpCol2','cmpCol3','cmpRows','cmpCards','cmpIntro',
+ 'scopeEyebrow','scopeTitle','scopeText','scopePanelEyebrow','scopePanelTitle','scopeNums','scopeNote',
+ 'passportOn','passVariant','passTop','passEyebrow','passportTitle','passportText','passportNote',
+ 'passPanelTitle','passPanelTag','passSigns','passRows','passportItems','passportFoot',
+ 'offerEyebrow','offerTitle','offerText','offerItems',
+ 'term1v','term1l','term2v','term2l','term3v','term3l','toText',
+ 'partnersTitle','partnersSubtitle',
+ 'stagesTop','stagesEyebrow','stagesTitle','stagesText','payMode',
+ 'pay1Title','pay1Text','pay2Title','pay2Text','advNote','remainderText','remainderNote',
+ 'nextStep','nextStepText','stagesFoot','guarantee',
+ 'supplyTerm','montageTerm','appendixEyebrow','appendixTitle','appendixClientLine'];
+const PRESET_LABELS={antifire:'ВПВ AntiFire',aero:'Аэрозольное пожаротушение',universal:'Универсальный монтаж пожарной системы'};
+const PRESET_EXAMPLE={
+ antifire:{client:'ООО «ГТЛС»',clientAddress:'121354, г. Москва, ул. Дорогобужская, д. 14, стр. 5',
+   clientHead:'Генеральный директор: Корогодский Семён Леонидович'},
+ aero:{client:'ООО «СМС»',clientAddress:'Объект: распределительный центр для нужд торговой сети «Пятёрочка», г. Вологда',
+   clientHead:'Контейнеры ДГУ заказчика · проект 0702-АУПТ'},
+ universal:{client:'',clientAddress:'',clientHead:''}};
+const PRESETS={
+ antifire:{fields:Object.fromEntries(PRESET_KEYS.map(k=>[k,DEFAULTS[k]]))},
+ aero:{fields:{
+  object:'Аэрозольное пожаротушение контейнеров ДГУ под ключ',
+  headline:'Аэрозольное пожаротушение ДГУ, которое срабатывает **само**',
+  subtitle:'Автоматические установки аэрозольного пожаротушения на шесть металлических контейнеров дизельных генераторных установок — по проектной документации 0702-АУПТ, с поставкой, монтажом и одной ответственностью за результат.',
+  coverTag:'ПОСТАВКА + МОНТАЖ ПОД КЛЮЧ',
+  card1v:'6',card1l:'контейнеров ДГУ',card2v:'12',card2l:'генераторов аэрозоля АГС-11/5',
+  card3v:'54',card3l:'извещателя трёх типов',card4v:'1 500 м',card4l:'огнестойкого кабеля',
+  painTop:'Аэрозольное тушение ДГУ',painEyebrow:'Почему контейнер генератора — особая зона риска',
+  painTitle:'Пожар в ДГУ останавливает **резервное питание** РЦ',
+  painIntro:'Дизельная генераторная установка страхует распределительный центр от перебоев электроснабжения. Но внутри её контейнера — топливо, горячие поверхности и электрооборудование в замкнутом объёме.',
+  painText:'Замкнутый объём | Металлический контейнер быстро наполняется дымом и теплом: очаг развивается в ограниченном пространстве, а доступ внутрь при пожаре опасен.\nТопливо и электрика рядом | Дизельное топливо, маслопроводы и силовые цепи находятся в одном объёме — возгорание нельзя оставлять «до приезда пожарных».\nРучное тушение не успевает | Персонал может находиться далеко от контейнеров, а открывать дверь горящего ДГУ и тушить вручную — риск для людей.\nЦена простоя РЦ | Выход из строя резервного питания ставит под угрозу работу распределительного центра именно тогда, когда резерв нужнее всего.',
+  painNote:'Именно эту логику закладывает проект 0702-АУПТ: автоматика обнаруживает пожар, предупреждает людей и запускает тушение без открытия контейнера.',
+  painEqTitle:'Что нужно контейнеру ДГУ',
+  painEqItems:'обнаружение без человека\n+ автоматический запуск\n+ тушение всего объёма\n+ предупреждение персонала',
+  cmpEyebrow:'Почему аэрозоль',cmpTitle:'Тушит объём. Без воды, труб и **людей внутри**',
+  cmpCol2:'Ручное / водяное тушение',cmpCol3:'Аэрозольная установка',
+  cmpRows:'Как тушит | Нужен доступ к очагу или подача воды по трубопроводам | **Объёмно:** аэрозоль заполняет весь контейнер и достигает очага в любом месте\nОборудование ДГУ | Вода и пена повреждают электрику и требуют восстановления | Без воды: генератор и электрооборудование не заливаются огнетушащим веществом\nИнфраструктура | Трубопроводы, ёмкости, насосная часть | Компактные генераторы АГС-11/5 прямо в контейнере, без трубной разводки\nЗапуск | Зависит от присутствия и действий персонала | **Автоматический** — от прибора «Сириус» по сигналу извещателей\nБезопасность людей | Человек открывает контейнер и работает у очага | Табло «Аэрозоль уходи / не входи» предупреждает персонал до и во время пуска',
+  cmpCards:'360° | выход аэрозоля по периметру генератора АГС-11/5\n2 | генератора аэрозоля на каждый контейнер\n0 | воды и трубопроводов внутри контейнера',
+  cmpIntro:'Состав установки определён проектной документацией 0702-АУПТ. Предложение не является гарантией результата внешней проверки; применимость и границы работ фиксируются проектом, сметой и договором.',
+  scopeEyebrow:'Поставка + монтаж',scopeTitle:'Шесть контейнеров. Одна система **под ключ**',
+  scopeText:'Приборы управления | 6 приборов приёмно-контрольных и управления пожарных «Сириус» — по одному на контейнер, с аккумуляторами резервного питания.\nГенераторы аэрозоля | 12 генераторов АГС-11/5-00 с узлом запуска ВЭЛ и 12 адресных сигнально-пусковых блоков С2000-СП2.\nОбнаружение и контроль доступа | 18 дымовых ДИП-34А-03, 18 ручных ИПР 513-3АМ и 18 магнитоконтактных С2000-АР1 на дверях контейнеров.\nОповещение персонала | 54 табло ЛЮКС-24: «Автоматика отключена», «Аэрозоль не входи» и «Аэрозоль уходи», 6 свето-звуковых оповещателей Маяк-24-КПМ2.\nКабельные линии и монтаж | 1 500 м огнестойкого кабеля КПСЭнг(А)-FRLS в металлорукаве, 72 огнестойкие коробки, крепёж, заземление, сертификация ДГУ и транспортные расходы.',
+  scopePanelEyebrow:'Система в цифрах',scopePanelTitle:'6 контейнеров,\nзащищённых автоматикой',
+  scopeNums:'Приборы «Сириус» | 6 шт.\nГенераторы АГС-11/5-00+ВЭЛ | 12 шт.\nИзвещатели (дым / ручные / двери) | 18 / 18 / 18\nТабло ЛЮКС-24 | 54 шт.\nКабель КПСЭнг(А)-FRLS | 1 500 м\nЗаземление | 6 компл.',
+  scopeNote:'Монтаж выполняется на металлические контейнеры ДГУ заказчика по проектной документации 0702-АУПТ. Условия доступа на объект и границы работ фиксируются в договоре.',
+  passportOn:'1',passVariant:'panel',passTop:'Как работает защита',passEyebrow:'Логика одного контейнера',
+  passportTitle:'Обнаружил. Предупредил. **Потушил сам**',
+  passportText:'Каждый контейнер — автономный узел: свой «Сириус», два генератора аэрозоля, извещатели и табло. Система не ждёт, пока кто-то подойдёт к горящему ДГУ.',
+  passportNote:'',passPanelTitle:'Контейнер ДГУ',passPanelTag:'«Сириус»',
+  passSigns:'red | АЭРОЗОЛЬ УХОДИ\nred | АЭРОЗОЛЬ НЕ ВХОДИ\ndark | АВТОМАТИКА ОТКЛЮЧЕНА',
+  passRows:'Дымовые извещатели ДИП-34А-03 | 3 шт.\nРучные извещатели ИПР 513-3АМ | 3 шт.\nКонтроль дверей С2000-АР1 | 3 шт.\nГенераторы АГС-11/5-00+ВЭЛ | 2 шт.\nРезервное питание | 2 аккумулятора',
+  passportItems:'Обнаружение | Дымовые извещатели фиксируют возгорание, ручные позволяют персоналу подать сигнал вручную, магнитоконтактные контролируют двери контейнера.\nПредупреждение людей | Табло «Аэрозоль уходи» и «Аэрозоль не входи» и свето-звуковые оповещатели Маяк-24-КПМ2 выводят персонал из опасной зоны до пуска.\nАвтоматический пуск | «Сириус» через блоки С2000-СП2 запускает генераторы АГС-11/5: аэрозоль заполняет объём контейнера и тушит очаг без открытия дверей.\nКонтроль режима | Табло «Автоматика отключена» и ключи Touch Memory показывают состояние системы при обслуживании, аккумуляторы держат питание при отключении сети.',
+  passportFoot:'',
+  offerEyebrow:'Одно предложение',offerTitle:'Поставка + монтаж по проекту 0702-АУПТ',
+  offerText:'Готовые автоматические установки аэрозольного пожаротушения на шесть контейнеров ДГУ: оборудование, монтаж, кабельные линии и заземление — в одном договоре.',
+  offerItems:'6 приборов «Сириус» с резервным питанием\n12 генераторов аэрозоля АГС-11/5-00+ВЭЛ\n54 извещателя: дымовые, ручные, дверные\n54 табло ЛЮКС-24 и 6 оповещателей Маяк-24\n1 500 м огнестойкого кабеля в металлорукаве\n72 огнестойкие коробки, крепёж и расходники\nЗаземление — 6 комплектов\nСертификация ДГУ и транспортные расходы',
+  term1v:'6',term1l:'контейнеров ДГУ под защитой автоматики',
+  term2v:'23',term2l:'позиции сметы — состав и цены в приложении',
+  term3v:'12 мес.',term3l:'гарантия на работы',
+  toText:'После сдачи объекта предложим техническое обслуживание отдельным договором; стоимость ТО рассчитаем по фактическому составу системы.',
+  partnersTitle:'Нам **доверяют**',partnersSubtitle:'Среди наших партнёров — такие компании, как:',
+  stagesTop:'Этапы и условия',stagesEyebrow:'От подтверждения до сдачи',
+  stagesTitle:'Понятный путь без **лишней бюрократии**',
+  stagesText:'01 · Предложение | Вы подтверждаете состав и стоимость по смете.\n02 · Договор | Фиксируем комплектацию, цену, сроки и график оплаты.\n03 · Поставка | Оборудование и материалы по спецификации проекта 0702-АУПТ.\n04 · Монтаж | Установка на шесть контейнеров ДГУ, кабельные линии, заземление.\n05 · Передача | Передаём систему и предлагаем ТО отдельным договором.',
+  payMode:'split',
+  pay1Title:'Материалы и оборудование',
+  pay1Text:'Приборы «Сириус», генераторы аэрозоля, извещатели, табло, кабель, крепёж, сертификация ДГУ и транспортные расходы.',
+  pay2Title:'Монтажные работы',
+  pay2Text:'Монтаж оборудования и кабельных линий на шести контейнерах, заземление и сопутствующие работы по позиционной смете.',
+  advNote:'',remainderText:'',remainderNote:'',
+  nextStep:'Следующий шаг — подтвердить предложение',
+  nextStepText:'Сроки выполнения и график оплаты зафиксируем в договоре. Состав и стоимость по каждой из 23 позиций — в приложении-смете.',
+  stagesFoot:'Объект: распределительный центр для нужд торговой сети «Пятёрочка», г. Вологда. Итоговые условия, сроки и график оплаты фиксируются в договоре.',
+  guarantee:'12 месяцев',supplyTerm:'фиксируются в договоре',montageTerm:'фиксируются в договоре',
+  appendixEyebrow:'Приложение · смета',appendixTitle:'Поставка и монтаж по позициям',
+  appendixClientLine:'Сроки и график оплаты фиксируются в договоре'}},
+ universal:{fields:{
+  object:'Монтаж пожарной системы под ключ',
+  headline:'Пожарная система под ключ — **без сюрпризов** после подписания',
+  subtitle:'Поставка оборудования, монтаж, пусконаладка и документация в одном договоре: состав и цена каждой позиции зафиксированы в позиционной смете-приложении.',
+  coverTag:'ПОСТАВКА + МОНТАЖ ПОД КЛЮЧ',
+  card1v:'1',card1l:'договор и одна ответственность',card2v:'100%',card2l:'позиций сметы с ценами',
+  card3v:'12 мес.',card3l:'гарантия на работы',card4v:'0',card4l:'скрытых доплат вне сметы',
+  painTop:'Пожарная система под ключ',painEyebrow:'Почему системы дорожают после подписания',
+  painTitle:'Дешёвая смета часто дорожает **на объекте**',
+  painIntro:'Пожарная система — это не только оборудование из спецификации. Кабельные линии, крепёж, пусконаладка и документация легко превращаются в доплаты, если состав не зафиксирован до подписания.',
+  painText:'Неполный состав | В смете «забывают» кабель, крепёж и расходники — на объекте это оплачивается отдельно и дороже.\nРазные подрядчики | Поставщик винит монтажников, монтажники — поставщика, а объект стоит без работающей системы.\nСроки без ответственности | Когда за результат не отвечает никто один, сроки сдачи сдвигаются без последствий.\nДокументация в конце | Исполнительные документы собирают в последний момент — и сдача объекта затягивается.',
+  painNote:'Поэтому сравнивать нужно не первую цифру в смете, а зафиксированный состав: что именно поставлено, смонтировано и сдано по каждой позиции.',
+  painEqTitle:'Настоящая цена системы',
+  painEqItems:'поставка\n+ монтаж\n+ пусконаладка и документация\n+ обслуживание после сдачи',
+  cmpEyebrow:'Под ключ против сборки по частям',cmpTitle:'Один договор. Одна **ответственность**',
+  cmpCol2:'Сборка по частям',cmpCol3:'«ЛучСтрой Групп» под ключ',
+  cmpRows:'Состав | Оборудование отдельно, «мелочи» докупаются на объекте | **Полный состав по смете:** оборудование, материалы и работы по каждой позиции\nОтветственность | Поставщик и монтажники перекладывают вину друг на друга | **Один подрядчик** отвечает за поставку, монтаж и сдачу\nЦена | Растёт доплатами за кабель, крепёж и выезды | **Зафиксирована сметой** до подписания договора\nСроки | Зависят от чужих поставок и графиков | Планируются одним графиком поставки и монтажа\nДокументация | Собирается в конце, сдача затягивается | Готовится по ходу работ и передаётся при сдаче',
+  cmpCards:'1 | договор на поставку и монтаж\n100% | позиций с ценами в приложении\n0 | скрытых доплат вне сметы',
+  cmpIntro:'Состав системы определяется проектом и спецификацией. Предложение не является гарантией результата внешней проверки; применимость и границы работ фиксируются проектом, сметой и договором.',
+  scopeEyebrow:'Поставка + монтаж',scopeTitle:'Что входит **в предложение**',
+  scopeText:'Поставка по спецификации | Оборудование и материалы по позиционной смете в приложении — без «забытых» позиций.\nМонтаж | Установка оборудования и прокладка кабельных линий по проекту и спецификации.\nПодключение и настройка | Подключение приборов, извещателей и оповещения, проверка линий.\nПусконаладка и испытания | Проверка работоспособности системы в сборе перед сдачей.\nДокументация и сдача | Исполнительная документация и передача системы заказчику.',
+  scopePanelEyebrow:'Система в цифрах',scopePanelTitle:'Состав — по смете\nв приложении',
+  scopeNums:'Оборудование | по спецификации\nМатериалы и крепёж | включены в смету\nКабельные линии | по проекту\nПусконаладка | включена\nДокументация | включена\nГарантия на работы | 12 месяцев',
+  scopeNote:'Границы работ, точки подключения и условия доступа на объект уточняются перед договором и фиксируются в смете.',
+  passportOn:'1',passVariant:'panel',passTop:'Как работает защита',passEyebrow:'Логика системы',
+  passportTitle:'Обнаружил. Оповестил. **Сработал сам**',
+  passportText:'Система работает автоматически: извещатели фиксируют пожар, прибор оповещает людей и управляет установками без ожидания персонала у очага.',
+  passportNote:'',passPanelTitle:'Система защиты',passPanelTag:'под ключ',
+  passSigns:'red | ПОЖАР\ndark | НЕИСПРАВНОСТЬ\ndark | АВТОМАТИКА ВКЛЮЧЕНА',
+  passRows:'Обнаружение | извещатели по проекту\nОповещение | табло и оповещатели\nУправление | прибор по спецификации\nРезервное питание | аккумуляторы\nСостав | см. смету в приложении',
+  passportItems:'Обнаружение | Извещатели фиксируют возгорание и передают сигнал на прибор управления.\nОповещение людей | Табло и оповещатели предупреждают персонал и помогают эвакуации.\nАвтоматическое управление | Прибор запускает установки и инженерные системы по заданной логике.\nКонтроль состояния | Неисправности линий и питания видны на приборе, а не выясняются при пожаре.',
+  passportFoot:'Конкретный состав оборудования — по спецификации и смете в приложении.',
+  offerEyebrow:'Одно предложение',offerTitle:'Поставка + монтаж пожарной системы',
+  offerText:'Готовая система по спецификации: оборудование, монтаж, пусконаладка и документация — в одном договоре и с одной ответственностью за результат.',
+  offerItems:'Поставка оборудования и материалов\nМонтаж по проекту и спецификации\nКабельные линии и крепёж\nПодключение и настройка приборов\nПусконаладка и проверка системы\nИсполнительная документация\nГарантия на работы — 12 месяцев\nТО после сдачи — отдельным договором',
+  term1v:'1',term1l:'договор на поставку и монтаж',
+  term2v:'100%',term2l:'позиций с ценами в приложении',
+  term3v:'12 мес.',term3l:'гарантия на работы',
+  toText:'После сдачи объекта предложим техническое обслуживание отдельным договором; стоимость ТО рассчитаем по фактическому составу системы.',
+  partnersTitle:'Нам **доверяют**',partnersSubtitle:'Среди наших партнёров — такие компании, как:',
+  stagesTop:'Этапы и условия',stagesEyebrow:'От подтверждения до сдачи',
+  stagesTitle:'Понятный путь без **лишней бюрократии**',
+  stagesText:'01 · Предложение | Вы подтверждаете состав и стоимость по смете.\n02 · Договор | Фиксируем комплектацию, цену, сроки и график оплаты.\n03 · Поставка | Оборудование и материалы по спецификации.\n04 · Монтаж | Установка оборудования, кабельные линии, пусконаладка.\n05 · Передача | Передаём систему и документацию, предлагаем ТО отдельным договором.',
+  payMode:'split',
+  pay1Title:'Материалы и оборудование',
+  pay1Text:'Оборудование и материалы по позиционной смете в приложении.',
+  pay2Title:'Монтажные работы',
+  pay2Text:'Монтаж, кабельные линии, пусконаладка и сопутствующие работы по позиционной смете.',
+  advNote:'',remainderText:'',remainderNote:'',
+  nextStep:'Следующий шаг — подтвердить предложение',
+  nextStepText:'Состав и стоимость каждой позиции — в приложении-смете. Сроки выполнения и график оплаты зафиксируем в договоре.',
+  stagesFoot:'Итоговые условия, сроки и график оплаты фиксируются в договоре. Состав и стоимость — по позиционной смете в приложении.',
+  guarantee:'12 месяцев',supplyTerm:'фиксируются в договоре',montageTerm:'фиксируются в договоре',
+  appendixEyebrow:'Приложение · смета',appendixTitle:'Поставка и монтаж по позициям',
+  appendixClientLine:'Сроки и график оплаты фиксируются в договоре'}}
+};
+function syncPresetSelect(){const sel=$('presetSelect');if(sel)sel.value=PRESETS[S.preset]?S.preset:'antifire';}
+function applyPreset(name,opts){
+  opts=opts||{};if(!PRESETS[name])name='antifire';
+  const ex=PRESET_EXAMPLE[name];
+  const wasExample=Object.values(PRESET_EXAMPLE).some(e=>e.client===S.client);
+  S.preset=name;Object.assign(S,PRESETS[name].fields);
+  if(opts.forceExample||wasExample||!S.client){
+    S.client=ex.client;S.clientAddress=ex.clientAddress;S.clientHead=ex.clientHead;}
+  renderFields();syncPresetSelect();
+  if(!opts.silent){refresh();
+    setStatus('ok','Шаблон КП: «'+PRESET_LABELS[name]+'». Клиент, смета и партнёры сохранены — проверьте поля слева.');}}
+function detectPreset(text){
+  const t=String(text||'').toLowerCase();
+  let aero=0,anti=0;
+  if(/аэрозол/.test(t))aero+=3;
+  if(/агс-\d|агс\s/.test(t))aero+=3;
+  if(/дгу|дизельн[а-яё]*\s+генератор/.test(t))aero+=2;
+  if(/antifire|антифайр/.test(t))anti+=3;
+  if(/шпк/.test(t))anti+=3;
+  if(/впв|внутренн[а-яё]*\s+противопожарн[а-яё]*\s+водопровод/.test(t))anti+=2;
+  if(/пожарн[а-яё]*\s+шкаф|шкаф[а-яё]*\s+для\s+пожарного\s+крана/.test(t))anti+=2;
+  if(/рукав[а-яё]*\s+пожарн/.test(t))anti+=1;
+  if(!aero&&!anti)return'universal';
+  return aero>anti?'aero':'antifire';}
+
 const FIELD_GROUPS=[
  ['2. Клиент и предложение',[
   ['kpNumber','№ КП','text'],['kpDate','Дата КП','date'],['validity','Срок действия КП, дней','number'],
   ['client','Клиент','text'],['clientAddress','Адрес клиента','text'],['clientHead','Руководитель клиента','text'],
-  ['object','Объект / предмет предложения','text'],['headline','Заголовок обложки (**красным**)','textarea2'],['subtitle','Подзаголовок обложки','textarea2']]],
+  ['object','Объект / предмет предложения','text'],['headline','Заголовок обложки (**красным**)','textarea2'],['subtitle','Подзаголовок обложки','textarea2'],['coverTag','Плашка на обложке справа','text']]],
  ['3. Ключевые цифры обложки',[
   ['card1v','Цифра 1','text'],['card1l','Подпись 1','text'],['card2v','Цифра 2','text'],['card2l','Подпись 2','text'],
   ['card3v','Цифра 3','text'],['card3l','Подпись 3','text'],['card4v','Цифра 4','text'],['card4l','Подпись 4','text']]],
  ['4. Тексты страниц',[
+  ['painTop','Боль: подпись в шапке страницы','text'],['painEyebrow','Боль: надзаголовок','text'],
   ['painTitle','Боль: заголовок','text'],['painIntro','Боль: вводный абзац','textarea3'],
-  ['painText','Боль: карточки «Заголовок | текст» построчно','textarea6'],['painNote','Боль: вывод под полосой','textarea2'],
-  ['cmpTitle','Сравнение: заголовок','text'],
-  ['cmpRows','Сравнение: строки «Критерий | Сталь | AntiFire»','textarea6'],['cmpIntro','Сравнение: сноска','textarea3'],
-  ['scopeTitle','Состав: заголовок','text'],['scopeText','Состав: пункты «Заголовок | текст»','textarea6'],
+  ['painText','Боль: карточки «Заголовок | текст» построчно','textarea6'],
+  ['painEqTitle','Боль: заголовок тёмной полосы','text'],['painEqItems','Боль: пункты тёмной полосы построчно','textarea4'],
+  ['painNote','Боль: вывод под полосой','textarea2'],
+  ['cmpEyebrow','Сравнение: надзаголовок','text'],['cmpTitle','Сравнение: заголовок','text'],
+  ['cmpCol2','Сравнение: колонка 2','text'],['cmpCol3','Сравнение: колонка 3 (наше решение)','text'],
+  ['cmpRows','Сравнение: строки «Критерий | колонка 2 | колонка 3»','textarea6'],
+  ['cmpCards','Сравнение: 3 цифры «Значение | подпись» построчно','textarea3'],['cmpIntro','Сравнение: сноска','textarea3'],
+  ['scopeEyebrow','Состав: надзаголовок','text'],['scopeTitle','Состав: заголовок','text'],
+  ['scopeText','Состав: пункты «Заголовок | текст»','textarea6'],
+  ['scopePanelEyebrow','Состав: надзаголовок тёмной панели','text'],['scopePanelTitle','Состав: заголовок тёмной панели','textarea2'],
   ['scopeNums','Система в цифрах: «Подпись | значение»','textarea6'],['scopeNote','Состав: сноска','textarea2'],
-  ['passportOn','Цифровой паспорт: 1 — показывать, 0 — скрыть','text'],
-  ['passportTitle','Цифровой паспорт: заголовок','text'],['passportText','Цифровой паспорт: вводный текст','textarea3'],
-  ['passportNote','Цифровой паспорт: красная плашка','text'],
-  ['passportItems','Цифровой паспорт: пункты «Заголовок | текст»','textarea6'],['passportFoot','Цифровой паспорт: сноска','textarea2'],
+  ['passportOn','Страница 5: 1 — показывать, 0 — скрыть','text'],
+  ['passVariant','Страница 5: qr — цифровой паспорт, panel — логика системы','text'],
+  ['passTop','Страница 5: подпись в шапке','text'],['passEyebrow','Страница 5: надзаголовок','text'],
+  ['passportTitle','Страница 5: заголовок','text'],['passportText','Страница 5: вводный текст','textarea3'],
+  ['passportNote','Страница 5: красная плашка (пусто — нет)','text'],
+  ['passPanelTitle','Страница 5: заголовок панели/телефона','text'],['passPanelTag','Страница 5: плашка панели','text'],
+  ['passSigns','Страница 5: табло «red/dark | текст» построчно','textarea3'],
+  ['passRows','Страница 5: строки панели «Подпись | значение»','textarea6'],
+  ['passportItems','Страница 5: пункты «Заголовок | текст»','textarea6'],['passportFoot','Страница 5: сноска','textarea2'],
+  ['offerEyebrow','Предложение: надзаголовок','text'],
   ['offerTitle','Предложение: заголовок тёмной карточки','text'],['offerText','Предложение: текст карточки','textarea3'],
   ['offerItems','Предложение: список включённого построчно','textarea6'],
   ['term1v','Плашка 1: цифра','text'],['term1l','Плашка 1: подпись','text'],
   ['term2v','Плашка 2: цифра','text'],['term2l','Плашка 2: подпись','text'],
   ['term3v','Плашка 3: цифра','text'],['term3l','Плашка 3: подпись','text'],
   ['partnersTitle','Партнёры: заголовок блока','text'],['partnersSubtitle','Партнёры: подзаголовок','text'],
+  ['stagesTop','Этапы: подпись в шапке страницы','text'],['stagesEyebrow','Этапы: надзаголовок','text'],
   ['stagesTitle','Этапы: заголовок','text'],['stagesText','Этапы: «Название | текст» построчно','textarea6'],
+  ['payMode','Оплата: advance — аванс и остаток, split — материалы/работы','text'],
+  ['pay1Title','Оплата split: заголовок карточки материалов','text'],['pay1Text','Оплата split: текст карточки материалов','textarea3'],
+  ['pay2Title','Оплата split: заголовок карточки работ','text'],['pay2Text','Оплата split: текст карточки работ','textarea3'],
   ['advNote','Аванс: пояснение','textarea3'],['remainderNote','Остаток: выделенная фраза','textarea2'],
   ['nextStep','Следующий шаг: заголовок','text'],['nextStepText','Следующий шаг: текст','textarea3'],
-  ['stagesFoot','Этапы: сноска внизу','textarea3'],['appendixTitle','Приложение: заголовок','text']]],
+  ['stagesFoot','Этапы: сноска внизу','textarea3'],
+  ['appendixEyebrow','Приложение: надзаголовок','text'],['appendixTitle','Приложение: заголовок','text'],
+  ['appendixClientLine','Приложение: строка в карточке клиента (пусто — срок поставки)','text']]],
  ['5. Цена и условия',[
   ['vatRate','Ставка НДС, %','number'],['vatIncluded','НДС: 1 — включён в цены, 0 — сверху','text'],
   ['advEquipPct','Аванс за оборудование, %','number'],['advWorkPct','Аванс за работы, %','number'],
@@ -248,7 +455,7 @@ function normalizePartners(a){
     return {name,logo};});}
 let partners=clonePartners(DEFAULT_PARTNERS);   // [{name,logo}] logo — dataURL или ''
 let rawRows=null, rawHeaderIdx=-1, rawHeader=[];
-const LS_KEY='luch_kp_generator_v3';
+const LS_KEY='luch_kp_generator_v4';
 function saveDraft(){try{localStorage.setItem(LS_KEY,JSON.stringify({S,sections,partners}));}catch(e){}}
 function loadDraft(){try{const d=JSON.parse(localStorage.getItem(LS_KEY)||'null');
   if(d){S=Object.assign({},DEFAULTS,d.S||{});sections=d.sections||[];
@@ -268,8 +475,8 @@ function findHeader(rows){let best=-1,bs=0;const lim=Math.min(15,rows.length);
 function mergedHeader(rows,hi){
   const h=(rows[hi]||[]).map(c=>String(c==null?'':c).trim());
   const next=rows[hi+1]||[];
-  const nextText=next.filter(c=>typeof c==='string'&&/[а-яёa-z]/i.test(c)).length;
-  const nextNums=next.filter(c=>typeof c==='number').length;
+  const nextText=next.filter(c=>typeof c==='string'&&/[а-яёa-z]/i.test(c)&&parseNum(c)===null).length;
+  const nextNums=next.filter(c=>typeof c==='number'||(typeof c==='string'&&c.trim()!==''&&parseNum(c)!==null)).length;
   if(nextText>=2&&nextNums===0){ // вторая строка заголовка: «цена / сумма»
     for(let c=0;c<Math.max(h.length,next.length);c++){
       const b=String(next[c]==null?'':next[c]).trim();
@@ -285,12 +492,12 @@ function guessMapping(header){
   m.type=find(/тип|марка|обознач/);
   m.unit=find(/единиц|ед\.?\s*изм|^ед\.?$/);
   m.qty=find(/колич|кол-?во|объ[её]м/);
-  m.ws=find(/работ.*сумм|сумм.*работ/);
-  m.wp=find(/работ/,/сумм/);
-  m.ms=find(/(мат|оборуд).*сумм|сумм.*(мат|оборуд)/,/код|завод|изготов/);
-  m.mp=find(/мат/,/сумм|код|завод|изготов/);
-  if(m.mp===undefined)m.mp=find(/оборуд/,/сумм|код|завод|изготов/);
-  m.sum=find(/сумма|итого|всего/);
+  m.ws=find(/работ.*(сумм|стоимост)|(сумм|стоимост).*работ/);
+  m.wp=find(/работ/,/сумм|стоимост/);
+  m.ms=find(/(мат|оборуд).*(сумм|стоимост)|(сумм|стоимост).*(мат|оборуд)/,/код|завод|изготов/);
+  m.mp=find(/мат/,/сумм|стоимост|код|завод|изготов/);
+  if(m.mp===undefined)m.mp=find(/оборуд/,/сумм|стоимост|код|завод|изготов/);
+  m.sum=find(/сумма|итого|всего|^стоимость$/);
   m.price=find(/цена|расценка/);
   Object.keys(m).forEach(k=>{if(m[k]===undefined)delete m[k];});
   return m;}
@@ -319,13 +526,16 @@ function buildSections(rows,startRow,m){
       if(/крепежные материалы|крепёжные материалы/i.test(ttl))ttl='3. Крепёж, ПНР и мобилизация';
       cur={title:ttl,rows:[]};secs.push(cur);continue;}
     if(!name)continue;
+    if(ws===null&&sum!==null&&ms!==null&&sum-ms>=-0.01)ws=Math.max(0,sum-ms);
+    if(ms===null&&sum!==null&&ws!==null&&sum-ws>=-0.01)ms=Math.max(0,sum-ws);
     if(ws===null&&qty!==null&&wp!==null)ws=qty*wp;
     if(ms===null&&qty!==null&&mp!==null)ms=qty*mp;
+    let unit=String(cell(r,'unit')==null?'':cell(r,'unit')).trim();
+    unit={'шт':'шт.','уп':'уп.','уп.':'уп.','комплект':'компл.','компл':'компл.','м.':'м'}[unit.toLowerCase()]||unit;
     cur.rows.push({num,name,type:String(cell(r,'type')==null?'':cell(r,'type')).trim().replace(/^-$/,''),
-      unit:String(cell(r,'unit')==null?'':cell(r,'unit')).trim(),
-      qty,wp,ws,mp,ms,excluded:false});}
+      unit,qty,wp,ws,mp,ms,total:sum,excluded:false});}
   return secs.filter(s=>s.rows.length||secs.length===1);}
-function parseRows(rows){
+function parseRows(rows,note){
   rawRows=rows;const hi=findHeader(rows);
   if(hi<0){showMapper(rows,0,rows[0]||[],{});setStatus('err','Не нашёл строку заголовков. Сопоставьте колонки вручную ниже.');return;}
   const {header,skip}=mergedHeader(rows,hi);
@@ -333,9 +543,9 @@ function parseRows(rows){
   const m=guessMapping(header);
   if(mappingConfident(m)){sections=buildSections(rows,hi+skip,m);hideMapper();
     const n=sections.reduce((a,s)=>a+s.rows.length,0);
-    setStatus('ok','Смета распознана автоматически: разделов — '+sections.length+', позиций — '+n+'. Проверьте предупреждения и поля слева.');
+    setStatus('ok','Смета распознана автоматически: разделов — '+sections.length+', позиций — '+n+'. '+(note||'')+' Проверьте предупреждения и поля слева, затем нажмите «Скачать PDF».');
   }else{showMapper(rows,hi+skip,header,m);
-    setStatus('info','Структура сметы нестандартная — сопоставьте колонки ниже и нажмите «Применить».');}
+    setStatus('info','Структура сметы нестандартная — сопоставьте колонки ниже и нажмите «Применить». '+(note||''));}
   refresh();}
 function showMapper(rows,startRow,header,guess){
   const box=$('mapper');box.style.display='block';
@@ -362,11 +572,12 @@ function warnings(){
     if(r.num){if(seen[r.num])w.push('Дубль номера позиции: '+r.num+' («'+seen[r.num]+'» и «'+r.name.slice(0,40)+'»)');
       else seen[r.num]=r.name.slice(0,40);}
     if((r.qty===0||r.qty===null)&&((r.wp||0)>0||(r.mp||0)>0))
-      w.push('Количество 0 при ненулевой цене: '+(r.num?r.num+' ':'')+'«'+r.name.slice(0,50)+'» — проверьте формулу в Excel');
+      w.push('Количество 0 при ненулевой цене: '+(r.num?r.num+' ':'')+'«'+r.name.slice(0,50)+'» — проверьте формулу в файле сметы');
     if(r.qty>0&&(r.wp===null||r.wp===0)&&(r.mp===null||r.mp===0))
       w.push('Нет цен при количестве '+fmt(r.qty)+': '+(r.num?r.num+' ':'')+'«'+r.name.slice(0,50)+'»');
     [['работ',r.wp,r.ws],['материалов',r.mp,r.ms]].forEach(([lbl,p,sm])=>{
-      if(r.qty!==null&&p!==null&&sm!==null&&Math.abs(r.qty*p-sm)>1)
+      const totalOk=r.total!=null&&Math.abs((r.ws||0)+(r.ms||0)-r.total)<=1;
+      if(r.qty!==null&&p!==null&&sm!==null&&Math.abs(r.qty*p-sm)>1&&!(totalOk&&sm===0))
         w.push('Сумма '+lbl+' не сходится: '+(r.num?r.num+' ':'')+'«'+r.name.slice(0,40)+'» — '+fmt(r.qty)+' × '+fmt(p)+' = '+fmt(r.qty*p)+' ₽, в смете '+fmt(sm)+' ₽');});
   }));
   return w;}
@@ -669,6 +880,12 @@ const DOC_CSS_EXTRA=`
 .spec-table td:nth-child(3),.spec-table td:nth-child(4){overflow:hidden;text-overflow:clip}
 .spec-table tr.excluded td{color:#9aa1a9;text-decoration:line-through}
 .partner .partner-name{font-weight:800;font-size:11pt;text-align:center;line-height:1.2}
+.flow{display:grid;grid-template-columns:1fr 1fr;gap:8mm;align-items:center;margin-top:6mm}
+.panel{background:#11161d;border-radius:8mm;padding:4mm;box-shadow:5mm 6mm 0 #e5dccf}
+.panel-screen{background:#f8f6f1;border-radius:5mm;padding:6mm;min-height:128mm}
+.sign{border-radius:3mm;padding:4mm 5mm;text-align:center;font-weight:800;letter-spacing:.06em;margin-bottom:3mm}
+.sign.red-sign{background:var(--red);color:#fff;font-size:15pt}
+.sign.dark-sign{background:var(--graphite);color:#fff;font-size:12pt}
 `;
 function kpDateRu(){if(!S.kpDate)return '';const[y,m,d]=S.kpDate.split('-');return d+'.'+m+'.'+y;}
 const hl=s=>esc(String(s||'').replace(/\*\*/g,'\u0001')).replace(/\u0001([^\u0001]+)\u0001/g,'<span class="red">$1</span>');
@@ -683,60 +900,64 @@ function pageCover(t){
   const cards=[[S.card1v,S.card1l],[S.card2v,S.card2l],[S.card3v,S.card3l],[S.card4v,S.card4l]];
   return '<section class="page cover">'
    +'<div class="cover-top"><div class="cover-brand"><img src="'+BRAND_LOGO+'" alt="Логотип ЛучСтрой Групп"><div><strong>ЛУЧСТРОЙ ГРУПП</strong><span>пожарная безопасность · Москва</span></div></div>'
-   +'<div class="cover-tag">ПОСТАВКА + МОНТАЖ ПОД КЛЮЧ</div></div>'
+   +'<div class="cover-tag">'+esc(S.coverTag)+'</div></div>'
    +'<div class="eyebrow" style="margin-top:15mm">Коммерческое предложение</div>'
    +'<h1>'+hl(S.headline)+'</h1><p class="cover-sub">'+esc(S.subtitle)+'</p>'
    +'<div class="client-card"><div class="client-box"><div class="label">Предложение для</div><strong>'+esc(S.client||'—')+'</strong><p>'+esc(S.clientAddress)
    +(S.clientHead?'<br>'+esc(S.clientHead):'')+'</p></div>'
-   +'<div class="price-box"><div class="label">Поставка + монтаж под ключ</div><strong>'+fmt0(t.total)+' ₽</strong><span>'
+   +'<div class="price-box"><div class="label">Поставка + монтаж под ключ</div><strong>'+fmtMoney(t.total)+' ₽</strong><span>'
    +(t.incl?'включая НДС '+fmt(t.rate)+'% — '+fmt2(t.vat)+' ₽':'НДС '+fmt(t.rate)+'% сверху — '+fmt2(t.vat)+' ₽')
-   +'<br>Материалы — '+fmt0(t.materials)+' ₽<br>Работы — '+fmt0(t.works)+' ₽</span></div></div>'
+   +'<br>Материалы — '+fmtMoney(t.materials)+' ₽<br>Работы — '+fmtMoney(t.works)+' ₽</span></div></div>'
    +'<svg class="pipe-art" viewBox="0 0 360 220" aria-hidden="true"><path d="M35 205V35h95v62h82v58h105" fill="none" stroke="#d71920" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/><path d="M130 97h72M212 155h58" stroke="#c59a55" stroke-width="7" stroke-linecap="round"/><g fill="#f7f4ef"><circle cx="35" cy="35" r="11"/><circle cx="130" cy="97" r="11"/><circle cx="212" cy="155" r="11"/><circle cx="317" cy="155" r="11"/></g></svg>'
    +'<div class="cover-metrics">'+cards.map(c=>'<div class="metric"><b>'+esc(c[0])+'</b><span>'+esc(c[1])+'</span></div>').join('')+'</div>'
    +'<div class="cover-bottom"><div><strong>'+esc(S.company)+'</strong><br>'+esc(String(S.license||'').replace(/ от .*$/,'').replace(/^Лицензия/,'лицензия'))+'</div><div>'+esc(S.site)+'</div></div></section>';}
 function pagePain(){
   const icons=['!','+','°','×'];
-  return '<section class="page">'+topbar('ВПВ под ключ · AntiFire')
-   +'<div class="eyebrow">Почему обычная система дорожает после монтажа</div>'
+  return '<section class="page">'+topbar(S.painTop)
+   +'<div class="eyebrow">'+esc(S.painEyebrow)+'</div>'
    +'<h2>'+hl(S.painTitle)+'</h2><p class="lead">'+esc(S.painIntro)+'</p>'
    +'<div class="grid2" style="margin-top:7mm">'+pairLines(S.painText).map((c,i)=>'<div class="card risk"><div class="icon">'+icons[i%4]+'</div><h3>'+esc(c[0])+'</h3><p>'+esc(c[1])+'</p></div>').join('')+'</div>'
-   +'<div class="equation"><b>Настоящая цена системы</b><span>поставка</span><span>+ монтаж</span><span>+ обслуживание и ремонты</span><span>+ простои и переделки</span></div>'
+   +'<div class="equation"><b>'+esc(S.painEqTitle)+'</b>'+lines(S.painEqItems).map(x=>'<span>'+esc(x)+'</span>').join('')+'</div>'
    +'<p class="small" style="margin-top:5mm">'+esc(S.painNote)+'</p>'+docFooter('02')+'</section>';}
 function pageCmp(){
   const rows=lines(S.cmpRows).map(r=>r.split('|').map(x=>x.trim()));
   return '<section class="page">'+topbar('Решение')
-   +'<div class="eyebrow">AntiFire против стали</div><h2>'+hl(S.cmpTitle)+'</h2>'
-   +'<table class="compare"><tr><th>Критерий</th><th>Стальной трубопровод</th><th>AntiFire</th></tr>'
+   +'<div class="eyebrow">'+esc(S.cmpEyebrow)+'</div><h2>'+hl(S.cmpTitle)+'</h2>'
+   +'<table class="compare"><tr><th>Критерий</th><th>'+esc(S.cmpCol2)+'</th><th>'+esc(S.cmpCol3)+'</th></tr>'
    +rows.map(r=>'<tr><td>'+esc(r[0]||'')+'</td><td>'+esc(r[1]||'')+'</td><td>'+bold(r[2]||'')+'</td></tr>').join('')
    +'</table><div class="grid3" style="margin-top:6mm">'
-   +'<div class="card"><div class="num red">50+</div><div class="label">лет заявленного срока эксплуатации</div></div>'
-   +'<div class="card"><div class="num">3</div><div class="label">слоя трубы со стекловолокном</div></div>'
-   +'<div class="card dark"><div class="num">0</div><div class="label">грунтовки и покраски трубопровода</div></div></div>'
+   +pairLines(S.cmpCards).map((c,i)=>'<div class="card'+(i===2?' dark':'')+'"><div class="num'+(i===0?' red':'')+'">'+esc(c[0])+'</div><div class="label">'+esc(c[1])+'</div></div>').join('')
+   +'</div>'
    +'<p class="small" style="margin-top:5mm">'+esc(S.cmpIntro)+'</p>'+docFooter('03')+'</section>';}
 function pageScope(t){
   return '<section class="page">'+topbar('Состав предложения')
-   +'<div class="eyebrow">Поставка + монтаж</div><h2>'+hl(S.scopeTitle)+'</h2>'
+   +'<div class="eyebrow">'+esc(S.scopeEyebrow)+'</div><h2>'+hl(S.scopeTitle)+'</h2>'
    +'<div class="scope-grid"><div class="step-list">'
    +pairLines(S.scopeText).map((c,i)=>'<div class="step"><div class="step-no">'+(i+1)+'</div><div><h3>'+esc(c[0])+'</h3><p>'+esc(c[1])+'</p></div></div>').join('')
-   +'</div><aside class="system-panel"><div class="eyebrow">Система в цифрах</div><h3>42 точки защиты,<br>готовые к работе</h3>'
+   +'</div><aside class="system-panel"><div class="eyebrow">'+esc(S.scopePanelEyebrow)+'</div><h3>'+esc(S.scopePanelTitle).replace(/\n/g,'<br>')+'</h3>'
    +'<div class="spec-lines">'+pairLines(S.scopeNums).map(c=>'<div class="spec-line"><span>'+esc(c[0])+'</span><b>'+esc(c[1])+'</b></div>').join('')+'</div>'
-   +'<p style="color:#cbd2da;margin-top:6mm"><b style="color:white;font-size:15pt">'+fmt0(t.total)+' ₽</b><br>поставка + монтаж под ключ, '+vatText(t)+'. Позиционная смета — в приложении.</p></aside></div>'
+   +'<p style="color:#cbd2da;margin-top:6mm"><b style="color:white;font-size:15pt">'+fmtMoney(t.total)+' ₽</b><br>поставка + монтаж под ключ, '+vatText(t)+'. Позиционная смета — в приложении.</p></aside></div>'
    +'<p class="small" style="margin-top:6mm">'+esc(S.scopeNote)+'</p>'+docFooter('04')+'</section>';}
 function qrCells(){return '<i></i>'.repeat(81);}
 function pagePassport(){
   if(S.passportOn!=='1')return '';
-  return '<section class="page">'+topbar('Включено в предложение')
-   +'<div class="eyebrow">Цифровой паспорт объекта</div><h2>'+hl(S.passportTitle)+'</h2>'
+  const features=pairLines(S.passportItems).map((c,i)=>'<div class="feature"><div class="feature-mark">0'+(i+1)+'</div><div><h3>'+esc(c[0])+'</h3><p>'+esc(c[1])+'</p></div></div>').join('');
+  const rowsHtml=pairLines(S.passRows).map(r=>'<div class="pass-row"><span>'+esc(r[0])+'</span><b>'+esc(r[1])+'</b></div>').join('');
+  const head='<div class="phone-head"><b>'+esc(S.passPanelTitle)+'</b><span class="placeholder">'+esc(S.passPanelTag)+'</span></div>';
+  const visual=S.passVariant==='panel'
+    ?'<div class="flow"><div class="panel"><div class="panel-screen">'+head
+      +pairLines(S.passSigns).map(r=>'<div class="sign '+(r[0]==='red'?'red-sign':'dark-sign')+'">'+esc(r[1])+'</div>').join('')
+      +rowsHtml+'</div></div><div>'+features
+      +(S.passportFoot?'<p class="small" style="margin-top:4mm">'+esc(S.passportFoot)+'</p>':'')+'</div></div>'
+    :'<div class="passport"><div class="phone"><div class="phone-screen">'+head
+      +'<div class="qr" aria-hidden="true">'+qrCells()+'</div>'+rowsHtml
+      +'</div></div><div>'+features
+      +(S.passportFoot?'<p class="small" style="margin-top:4mm">'+esc(S.passportFoot)+'</p>':'')+'</div></div>';
+  return '<section class="page">'+topbar(S.passTop)
+   +'<div class="eyebrow">'+esc(S.passEyebrow)+'</div><h2>'+hl(S.passportTitle)+'</h2>'
    +'<p class="lead">'+esc(S.passportText)+'</p>'
-   +'<div class="included-badge">'+esc(S.passportNote)+'</div>'
-   +'<div class="passport"><div class="phone"><div class="phone-screen">'
-   +'<div class="phone-head"><b>ШПК № 01</b><span class="placeholder">QR-карточка</span></div>'
-   +'<div class="qr" aria-hidden="true">'+qrCells()+'</div>'
-   +[['Комплектация','2 рукава · ОП-8 · ОУ-3'],['Фото после монтажа','приложено'],['Испытания','дата в карточке'],['Следующая проверка','срок в карточке'],['История работ','журнал карточки']]
-     .map(r=>'<div class="pass-row"><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('')
-   +'</div></div><div>'
-   +pairLines(S.passportItems).map((c,i)=>'<div class="feature"><div class="feature-mark">0'+(i+1)+'</div><div><h3>'+esc(c[0])+'</h3><p>'+esc(c[1])+'</p></div></div>').join('')
-   +'<p class="small" style="margin-top:4mm">'+esc(S.passportFoot)+'</p></div></div>'+docFooter('05')+'</section>';}
+   +(S.passportNote?'<div class="included-badge">'+esc(S.passportNote)+'</div>':'')
+   +visual+docFooter('05')+'</section>';}
 function partnerList(){return partners.filter(p=>String(p.name||'').trim()||p.logo);}
 function partnersBox(){
   const list=partnerList();if(!list.length)return '';
@@ -746,11 +967,11 @@ function partnersBox(){
      +'</div>').join('')+'</div></div>';}
 function pageOffer(t){
   return '<section class="page offer-page">'+topbar('Предложение под ключ')
-   +'<div class="eyebrow">Одно предложение</div><h2>Что вы получаете<br><span class="red">под ключ</span></h2>'
+   +'<div class="eyebrow">'+esc(S.offerEyebrow)+'</div><h2>Что вы получаете<br><span class="red">под ключ</span></h2>'
    +'<div class="offer-card"><span class="offer-tag">Всё включено</span><h3>'+esc(S.offerTitle)+'</h3><p>'+esc(S.offerText)+'</p>'
    +'<div class="offer-grid"><ul class="offer-list">'+lines(S.offerItems).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'
-   +'<div class="offer-price"><div class="label">Стоимость под ключ</div><div class="money">'+fmt0(t.total)+' ₽</div>'
-   +'<p>'+vatText(t)+'<br>Материалы — '+fmt0(t.materials)+' ₽<br>Работы — '+fmt0(t.works)+' ₽</p></div></div></div>'
+   +'<div class="offer-price"><div class="label">Стоимость под ключ</div><div class="money">'+fmtMoney(t.total)+' ₽</div>'
+   +'<p>'+vatText(t)+'<br>Материалы — '+fmtMoney(t.materials)+' ₽<br>Работы — '+fmtMoney(t.works)+' ₽</p></div></div></div>'
    +'<div class="offer-terms">'
    +'<div class="card"><div class="num">'+esc(S.term1v)+'</div><div class="label">'+esc(S.term1l)+'</div></div>'
    +'<div class="card"><div class="num">'+esc(S.term2v)+'</div><div class="label">'+esc(S.term2l)+'</div></div>'
@@ -761,22 +982,33 @@ function pageStages(t){
   const advEquip=(parseNum(S.advEquipPct)||0)/100*t.materials*(t.sub>0?t.total/t.sub:1);
   const advWork=(parseNum(S.advWorkPct)||0)/100*t.works*(t.sub>0?t.total/t.sub:1);
   const restPct=100-(parseNum(S.advWorkPct)||0);
-  return '<section class="page terms-page">'+topbar('Этапы')
-   +'<div class="eyebrow">От подтверждения до сдачи</div><h2>'+hl(S.stagesTitle)+'</h2>'
-   +'<div class="timeline">'+pairLines(S.stagesText).map(c=>'<div class="t"><b>'+esc(c[0])+'</b><p>'+esc(c[1])+'</p></div>').join('')+'</div>'
-   +'<div class="payment"><div class="pay-card dark"><div class="eyebrow">Авансовый платёж</div>'
-   +'<div class="money" style="font-size:24pt">'+fmt0(t.adv)+' ₽</div>'
-   +'<div class="pay-row"><span>'+fmt(S.advEquipPct)+'% оборудования и материалов</span><b>'+fmt0(advEquip)+' ₽</b></div>'
-   +'<div class="pay-row"><span>'+fmt(S.advWorkPct)+'% стоимости работ</span><b>'+fmt0(advWork)+' ₽</b></div>'
+  const split=S.payMode==='split';
+  const paymentHtml=split
+   ?'<div class="payment"><div class="pay-card dark"><div class="eyebrow">'+esc(S.pay1Title||'Материалы и оборудование')+'</div>'
+    +'<div class="money" style="font-size:24pt">'+fmtMoney(t.materials)+' ₽</div>'
+    +'<div class="pay-row"><span>В том числе НДС '+fmt(t.rate)+'%</span><b>'+fmt2(vatOf(t.materials,t))+' ₽</b></div>'
+    +(S.pay1Text?'<p style="color:#d6dbe1;margin:4mm 0 0">'+esc(S.pay1Text)+'</p>':'')+'</div>'
+    +'<div class="pay-card"><div class="eyebrow">'+esc(S.pay2Title||'Монтажные работы')+'</div>'
+    +'<div class="money" style="font-size:24pt">'+fmtMoney(t.works)+' ₽</div>'
+    +'<div class="pay-row"><span>В том числе НДС '+fmt(t.rate)+'%</span><b>'+fmt2(vatOf(t.works,t))+' ₽</b></div>'
+    +(S.pay2Text?'<p style="margin:4mm 0 0;font-size:10.2pt;line-height:1.45">'+esc(S.pay2Text)+'</p>':'')+'</div></div>'
+   :'<div class="payment"><div class="pay-card dark"><div class="eyebrow">Авансовый платёж</div>'
+   +'<div class="money" style="font-size:24pt">'+fmtMoney(t.adv)+' ₽</div>'
+   +'<div class="pay-row"><span>'+fmt(S.advEquipPct)+'% оборудования и материалов</span><b>'+fmtMoney(advEquip)+' ₽</b></div>'
+   +'<div class="pay-row"><span>'+fmt(S.advWorkPct)+'% стоимости работ</span><b>'+fmtMoney(advWork)+' ₽</b></div>'
    +'<div class="pay-row"><span>В том числе НДС '+fmt(t.rate)+'%</span><b>'+fmt2(vatOf(t.adv,t))+' ₽</b></div>'
    +'<p style="color:#d6dbe1;margin:4mm 0 0">'+esc(S.advNote)+'</p></div>'
    +'<div class="pay-card"><div class="eyebrow">Остаток '+fmt(restPct)+'% — по факту выполненных работ</div>'
-   +'<div class="pay-row"><span>Остаток по работам ('+fmt(restPct)+'%)</span><b>'+fmt0(t.rest)+' ₽</b></div>'
+   +'<div class="pay-row"><span>Остаток по работам ('+fmt(restPct)+'%)</span><b>'+fmtMoney(t.rest)+' ₽</b></div>'
    +'<div class="pay-row"><span>В том числе НДС '+fmt(t.rate)+'%</span><b>'+fmt2(vatOf(t.rest,t))+' ₽</b></div>'
    +'<p style="margin:3.5mm 0 0;font-size:10.2pt;line-height:1.45">'+bold(String(S.remainderText||'').replace('по факту выполненных работ по актам по завершённым участкам','**по факту выполненных работ по актам по завершённым участкам**'))+'</p>'
-   +'<p class="small" style="margin:3mm 0 0"><b style="color:var(--ink)">'+esc(S.remainderNote)+'</b></p></div></div>'
+   +'<p class="small" style="margin:3mm 0 0"><b style="color:var(--ink)">'+esc(S.remainderNote)+'</b></p></div></div>';
+  return '<section class="page terms-page">'+topbar(S.stagesTop)
+   +'<div class="eyebrow">'+esc(S.stagesEyebrow)+'</div><h2>'+hl(S.stagesTitle)+'</h2>'
+   +'<div class="timeline">'+pairLines(S.stagesText).map(c=>'<div class="t"><b>'+esc(c[0])+'</b><p>'+esc(c[1])+'</p></div>').join('')+'</div>'
+   +paymentHtml
    +'<div class="terms" style="margin-top:4mm">'
-   +'<div class="term"><div class="label">Итого поставка + монтаж</div><div class="money">'+fmt0(t.total)+' ₽<small>'+(t.incl?'включая НДС '+fmt(t.rate)+'% — '+fmt2(t.vat)+' ₽':'без НДС')+'</small></div></div>'
+   +'<div class="term"><div class="label">Итого поставка + монтаж</div><div class="money">'+fmtMoney(t.total)+' ₽<small>'+(t.incl?'включая НДС '+fmt(t.rate)+'% — '+fmt2(t.vat)+' ₽':'без НДС')+'</small></div></div>'
    +'<div class="term"><div class="label">Гарантия на работы</div><div class="money">'+esc(S.guarantee)+'</div></div></div>'
    +'<div class="cta"><div><h3>'+esc(S.nextStep)+'</h3><p>'+esc(S.nextStepText)+'</p></div>'
    +'<div><div class="label" style="color:#ffd2d2;margin-bottom:2mm">Контакт для подтверждения</div>'
@@ -801,27 +1033,27 @@ function appendixTable(list){
     if(it.sect!==undefined){h+='<tr class="group"><td colspan="4">'+esc(it.title)+'</td></tr>';return;}
     const r=it.r;
     h+='<tr class="'+(r.excluded?'excluded':'')+'"><td>'+esc(r.num)+'</td><td>'+esc(r.name+(r.type?' '+r.type:''))+'</td>'
-     +'<td>'+(r.qty==null?'—':fmt(r.qty)+' '+esc(r.unit))+'</td><td>'+fmt0((r.ws||0)+(r.ms||0))+'</td></tr>';});
+     +'<td>'+(r.qty==null?'—':fmt(r.qty)+' '+esc(r.unit))+'</td><td>'+fmtMoney((r.ws||0)+(r.ms||0))+'</td></tr>';});
   return h+'</table>';}
 function pageAppendix(t){
   if(!sections.length)return '';
   const flat=[];
-  sections.forEach((s,si)=>{flat.push({sect:si,title:s.title});s.rows.forEach((r,ri)=>flat.push({si,ri,r}));});
+  sections.forEach((s,si)=>{if(sections.length>1)flat.push({sect:si,title:s.title});s.rows.forEach((r,ri)=>flat.push({si,ri,r}));});
   const split=appendixSplit(flat);
   return '<section class="page appendix-page">'
-   +'<div class="appendix-title"><div><div class="eyebrow">Приложение · смета V1</div><h2>'+esc(S.appendixTitle)+'</h2></div>'
+   +'<div class="appendix-title"><div><div class="eyebrow">'+esc(S.appendixEyebrow)+'</div><h2>'+esc(S.appendixTitle)+'</h2></div>'
    +'<p class="small" style="max-width:66mm;text-align:right">Суммы по позициям включают материалы/оборудование и работы, '+(t.incl?'включая НДС '+fmt(t.rate)+'%':'без НДС')+'.</p></div>'
    +'<div class="spec-wrap">'+appendixTable(flat.slice(0,split))+appendixTable(flat.slice(split))+'</div>'
    +'<div class="grid3" style="margin-top:4mm">'
-   +'<div class="card" style="padding:4mm"><div class="label">Материалы и оборудование</div><div class="money">'+fmt0(t.materials)+' ₽<small>в т.ч. НДС '+fmt(t.rate)+'% — '+fmt2(vatOf(t.materials,t))+' ₽</small></div></div>'
-   +'<div class="card" style="padding:4mm"><div class="label">Работы</div><div class="money">'+fmt0(t.works)+' ₽<small>в т.ч. НДС '+fmt(t.rate)+'% — '+fmt2(vatOf(t.works,t))+' ₽</small></div></div>'
-   +'<div class="card redcard" style="padding:4mm"><div class="label">Итого под ключ</div><div class="money">'+fmt0(t.total)+' ₽<small style="color:#ffe1e1">в т.ч. НДС '+fmt(t.rate)+'% — '+fmt2(t.vat)+' ₽</small></div></div></div>'
+   +'<div class="card" style="padding:4mm"><div class="label">Материалы и оборудование</div><div class="money">'+fmtMoney(t.materials)+' ₽<small>в т.ч. НДС '+fmt(t.rate)+'% — '+fmt2(vatOf(t.materials,t))+' ₽</small></div></div>'
+   +'<div class="card" style="padding:4mm"><div class="label">Работы</div><div class="money">'+fmtMoney(t.works)+' ₽<small>в т.ч. НДС '+fmt(t.rate)+'% — '+fmt2(vatOf(t.works,t))+' ₽</small></div></div>'
+   +'<div class="card redcard" style="padding:4mm"><div class="label">Итого под ключ</div><div class="money">'+fmtMoney(t.total)+' ₽<small style="color:#ffe1e1">в т.ч. НДС '+fmt(t.rate)+'% — '+fmt2(t.vat)+' ₽</small></div></div></div>'
    +'<div class="requisites"><div class="req-box"><b>Исполнитель: '+esc(S.company)+'</b><br>ИНН '+esc(S.inn)+' · ОГРН '+esc(S.ogrn)
    +'<br>'+esc(S.license)+' · '+esc(S.site)
    +'<br>Контакт: '+esc(S.contactName)+', '+esc(S.email)+', '+esc(S.phone)+' · Гарантия на работы: '+esc(S.guarantee)+'</div>'
    +'<div class="req-box light"><b>Клиент: '+esc(S.client)+'</b><br>'+esc(S.clientAddress)
    +(S.clientHead?'<br>'+esc(S.clientHead):'')
-   +'<br>Поставка оборудования: '+esc(S.supplyTerm)+'</div></div>'
+   +'<br>'+esc(S.appendixClientLine||('Поставка оборудования: '+S.supplyTerm))+'</div></div>'
    +docFooter('08','Приложение к коммерческому предложению'+(S.client?' для '+S.client:''))+'</section>';}
 function documentPages(t){
   return pageCover(t)+pagePain()+pageCmp()+pageScope(t)+pagePassport()+pageOffer(t)+pageStages(t)+pageAppendix(t);}
@@ -866,7 +1098,7 @@ function scaleDocument(){
 function renderPreview(){
   const t=totals(),root=$('previewRoot');
   if(!sections.length){root.innerHTML='<div class="empty"><div class="big">📄</div>'
-    +'Загрузите Excel-смету слева — КП соберётся автоматически.<br>Или нажмите «Пример сметы», чтобы посмотреть, как это выглядит.</div>';
+    +'Загрузите смету Excel или Word слева — КП соберётся автоматически.<br>Или нажмите «Пример: ВПВ» / «Пример: аэрозоль», чтобы посмотреть, как это выглядит.</div>';
     $('toolbarInfo').textContent='Смета не загружена';renderEstimateEditor();return;}
   let frame=$('docFrame');
   if(!frame){
@@ -881,7 +1113,7 @@ function renderPreview(){
     frame.srcdoc=documentHtml(t,false);}
   scaleDocument();
   $('toolbarInfo').innerHTML='КП'+(S.kpNumber?' № '+esc(S.kpNumber):'')+(S.client?' · '+esc(S.client):'')
-    +' · <b style="color:#ff4d5e">'+fmt0(t.total)+' ₽</b>';
+    +' · <b style="color:#ff4d5e">'+fmtMoney(t.total)+' ₽</b>';
   renderEstimateEditor();}
 function bindEstimateEditing(){
   document.querySelectorAll('[data-est]').forEach(td=>{
@@ -907,10 +1139,11 @@ function bindEstimateEditing(){
 function renderTotalsBox(){
   const t=totals();
   $('totalsBox').innerHTML=
-    'Материалы и оборудование <b>'+fmt0(t.materials)+' ₽</b><br>Работы <b>'+fmt0(t.works)+' ₽</b><br>'
-    +(t.incl?'В т.ч. НДС '+fmt(t.rate)+'% <b>'+fmt0(t.vat)+' ₽</b><br>':'НДС '+fmt(t.rate)+'% сверху <b>'+fmt0(t.vat)+' ₽</b><br>')
-    +'Аванс <b>'+fmt0(t.adv)+' ₽</b><br>Остаток <b>'+fmt0(t.rest)+' ₽</b><br>'
-    +'<span class="grand">Итого <b>'+fmt0(t.total)+' ₽</b></span>';
+    'Материалы и оборудование <b>'+fmtMoney(t.materials)+' ₽</b><br>Работы <b>'+fmtMoney(t.works)+' ₽</b><br>'
+    +(t.incl?'В т.ч. НДС '+fmt(t.rate)+'% <b>'+fmtMoney(t.vat)+' ₽</b><br>':'НДС '+fmt(t.rate)+'% сверху <b>'+fmtMoney(t.vat)+' ₽</b><br>')
+    +(S.payMode==='split'?'Сроки и график оплаты — в договоре<br>'
+      :'Аванс <b>'+fmtMoney(t.adv)+' ₽</b><br>Остаток <b>'+fmtMoney(t.rest)+' ₽</b><br>')
+    +'<span class="grand">Итого <b>'+fmtMoney(t.total)+' ₽</b></span>';
   const w=warnings(),box=$('warnbox');
   if(w.length&&sections.length){box.style.display='block';
     box.innerHTML='<b>⚠ Проверьте смету ('+w.length+'):</b><ul>'+w.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>';}
@@ -969,39 +1202,264 @@ function sheetRowsWithFormulas(ws){
     for(let c=range.s.c;c<=range.e.c;c++)row.push(cellVal(r,c,0));
     rows.push(row);}
   return rows;}
+
+/* ============ Word (.docx): свой парсер без внешних библиотек ============
+   .docx — это ZIP с word/document.xml. Распаковываем центральный каталог ZIP,
+   deflate разжимает встроенный DecompressionStream браузера. */
+async function unzipEntry(buf,wantName){
+  const dv=new DataView(buf),u8=new Uint8Array(buf);
+  let eocd=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-66000);i--){
+    if(dv.getUint32(i,true)===0x06054b50){eocd=i;break;}}
+  if(eocd<0)throw new Error('файл не похож на .docx (нет ZIP-каталога)');
+  const count=dv.getUint16(eocd+10,true);let off=dv.getUint32(eocd+16,true);
+  const dec=new TextDecoder('utf-8');
+  for(let n=0;n<count;n++){
+    if(dv.getUint32(off,true)!==0x02014b50)break;
+    const method=dv.getUint16(off+10,true),compSize=dv.getUint32(off+20,true);
+    const nameLen=dv.getUint16(off+28,true),extraLen=dv.getUint16(off+30,true),
+          commentLen=dv.getUint16(off+32,true),localOff=dv.getUint32(off+42,true);
+    const name=dec.decode(u8.subarray(off+46,off+46+nameLen));
+    if(name===wantName){
+      if(dv.getUint32(localOff,true)!==0x04034b50)throw new Error('повреждённая структура .docx');
+      const lName=dv.getUint16(localOff+26,true),lExtra=dv.getUint16(localOff+28,true);
+      const start=localOff+30+lName+lExtra;
+      const data=u8.subarray(start,start+compSize);
+      if(method===0)return data.slice().buffer;
+      if(method===8){
+        if(typeof DecompressionStream==='undefined')
+          throw new Error('браузер не умеет распаковывать .docx — откройте генератор в современном Chrome/Edge/Safari или сохраните смету в Excel');
+        const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return await new Response(stream).arrayBuffer();}
+      throw new Error('неподдерживаемый способ сжатия в .docx (метод '+method+')');}
+    off+=46+nameLen+extraLen+commentLen;}
+  throw new Error('в .docx нет word/document.xml — это не документ Word');}
+function xmlText(fragment){
+  return fragment
+    .replace(/<w:tab[^>]*\/>/g,' ').replace(/<w:br[^>]*\/>/g,' ')
+    .replace(/<[^>]+>/g,'')
+    .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"')
+    .replace(/&apos;/g,"'")
+    .replace(/&#x([0-9a-fA-F]+);/g,(m,h)=>String.fromCodePoint(parseInt(h,16)))
+    .replace(/&#(\d+);/g,(m,d)=>String.fromCodePoint(parseInt(d,10)))
+    .replace(/&amp;/g,'&')
+    .replace(/ /g,' ').replace(/\s+/g,' ').trim();}
+function docxParagraphs(xml){
+  const out=[];const re=/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g;let m;
+  while((m=re.exec(xml))!==null)out.push(xmlText(m[0]));
+  return out;}
+function docxTables(xml){
+  const tables=[];let idx=0;
+  while(true){
+    const start=xml.indexOf('<w:tbl>',idx);if(start<0)break;
+    let depth=0,end=-1,pos=start;
+    while(pos<xml.length){
+      const open=xml.indexOf('<w:tbl>',pos),close=xml.indexOf('</w:tbl>',pos);
+      if(close<0)break;
+      if(open>=0&&open<close){depth++;pos=open+7;}
+      else{depth--;pos=close+8;if(depth===0){end=pos;break;}}}
+    if(end<0)break;
+    const tbl=xml.slice(start,end);idx=end;
+    const rows=[];const rowRe=/<w:tr(?:\s[^>]*)?>[\s\S]*?<\/w:tr>/g;let rm;
+    while((rm=rowRe.exec(tbl))!==null){
+      const cells=[];const cellRe=/<w:tc>[\s\S]*?<\/w:tc>/g;let cm;
+      while((cm=cellRe.exec(rm[0]))!==null)cells.push(xmlText(cm[0]));
+      if(cells.length)rows.push(cells);}
+    if(rows.length>1)tables.push(rows);}
+  return tables;}
+function extractDocxMeta(paras){
+  const meta={client:'',object:'',objectLine:'',project:''};
+  const full=paras.join('\n');
+  let m=full.match(/ЗАКАЗЧИК[\s\S]{0,120}?(ООО|АО|ПАО|ИП)\s*«([^»]+)»/);
+  if(!m)m=full.match(/[Зз]аказчик[:\s]+(ООО|АО|ПАО|ИП)\s*«([^»]+)»/);
+  if(m)meta.client=m[1]+' «'+m[2].trim()+'»';
+  const title=paras.find(p=>p.length>40&&/работ|монтаж|объект|установ/i.test(p))||'';
+  if(title){
+    meta.object=title;
+    const om=title.match(/на объекте[:\s]+(.+?)\.?$/i);
+    if(om)meta.objectLine=om[1].trim().replace(/\.$/,'');}
+  const pm=full.match(/проектн[а-яё]*\s+документаци[а-яё]*\s+([0-9A-Za-zА-Яа-я][0-9A-Za-zА-Яа-я\-]*)/i);
+  if(pm)meta.project=pm[1];
+  return meta;}
+async function parseDocx(buf){
+  const xmlBuf=await unzipEntry(buf,'word/document.xml');
+  const xml=new TextDecoder('utf-8').decode(xmlBuf);
+  const paras=docxParagraphs(xml);
+  const tables=docxTables(xml);
+  if(!tables.length)throw new Error('в документе Word нет таблицы сметы');
+  tables.sort((a,b)=>b.length-a.length);
+  const table=tables[0];
+  const headParas=paras.filter(p=>p&&p.length>3).slice(0,6).map(p=>[p]);
+  return {rows:headParas.concat(table),meta:extractDocxMeta(paras),
+          text:paras.join('\n')+'\n'+table.map(r=>r.join(' ')).join('\n')};}
+/* Подготовка по загруженному файлу: шаблон по ключевым словам,
+   заказчик/объект из Word — в поля (их можно править слева). */
+function prepareFromFile(rows,meta,fileName){
+  const text=(fileName||'')+'\n'+rows.map(r=>(r||[]).join(' ')).join('\n')
+    +'\n'+((meta&&meta.text)||'');
+  const detected=detectPreset(text);
+  let note='Шаблон КП: «'+PRESET_LABELS[detected]+'» (подобран по файлу, можно сменить слева).';
+  if(detected!==S.preset)applyPreset(detected,{silent:true});
+  if(meta){
+    if(meta.object)S.object=meta.object;
+    if(meta.client){
+      const isExample=meta.client===PRESET_EXAMPLE[detected].client;
+      S.client=meta.client;
+      if(!isExample){
+        if(meta.objectLine)S.clientAddress='Объект: '+meta.objectLine;
+        else if(Object.values(PRESET_EXAMPLE).some(e=>e.clientAddress===S.clientAddress))S.clientAddress='';
+        S.clientHead=meta.project?('Проектная документация '+meta.project):'';}
+      note+=' Заказчик из файла: '+meta.client+'.';}
+    else if(meta.objectLine&&detected==='universal'&&!S.clientAddress){
+      S.clientAddress='Объект: '+meta.objectLine;}}
+  renderFields();syncPresetSelect();
+  return note;}
+/* Пример аэрозольного КП (смета ООО «СМС», 23 позиции) */
+const AERO_SECTIONS=[{title:'Позиции',rows:[["1","Прибор приемно-контрольный и управления пожарный \"Сириус\"","шт.",6,18000,108000,33400,200400],["2","АГС-11/5-00 + ВЭЛ Генератор огнетушащего аэрозоля (масса аэрозоля 1.5 кг, выход аэрозоля по периметру 360°, узел запуска ВЭЛ)","шт.",12,4000,48000,12100,145200],["3","Блок сигнально-пусковой адресный С2000-СП2 исп.02","шт.",12,1500,18000,2821,33852],["4","Извещатель пожарный дымовой оптико-электронный адресно-аналоговый ДИП-34А-03","шт.",18,1500,27000,1520.97,27377.46],["5","Извещатель пожарный ручной адресный ИПР 513-3АМ исп.01 IP67","шт.",18,1500,27000,4039.54,72711.72],["6","Извещатель охранный точечный магнитоконтактный адресный С2000-АР1 с ИО 102-20","шт.",18,1500,27000,1118.13,20126.34],["7","ЛЮКС-24 \"Автоматика отключена\"","шт.",18,1500,27000,557,10026],["8","ЛЮКС-24 \"Аэрозоль не входи\" \"Аэрозоль уходи\"","шт.",36,1500,54000,557,20052],["9","Маяк-24-КПМ2 Оповещатель охранно-пожарный свето-звуковой","шт.",6,1500,9000,926,5556],["10","УК-ВК/04 Устройство коммутационное","шт.",6,1500,9000,1912,11472],["11","Аккумулятор 12 В, 17 Ач","шт.",12,750,9000,2530,30360],["12","Ключ SB 1990 A TouchMemory (черный)","шт.",30,0,0,59,1770],["13","КПСЭнг(А)-FRLS 1х2х0,5 Кабель для систем ОПС и СОУЭ огнестойкий, не поддерживающий горения, экранированный","м",1500,200,300000,26,39000],["14","Металлорукав без ПВХ изоляции (наружный диаметр 12,5 мм, внутренний диаметр 9,6 мм) РЗ-Ц 10 (zeta42521)","м",1500,100,150000,58.17,87255],["15","Скоба двухлапковая оцинкованная с двумя отверстиями для трубы диаметром 14-15мм СД 14-15 (zeta41612)","шт.",4500,5,22500,7.1,31950],["16","Саморезы с потайной головкой и мелким шагом","шт.",1800,5,9000,9.2,16560],["17","КМ-О (4к)-IP41-m Огнестойкая коробка, 2 керам.колодки 2 х 3мм²","шт.",72,1500,108000,338,24336],["18","Модуль подключения нагрузки МПН","шт.",72,25,1800,103,7416],["19","Пена огнестойкая ULTIMA PRO, 750 мл","шт.",18,1500,27000,700,12600],["20","Изолента цветная 15х25мм","уп.",6,0,0,710,4260],["21","Заземление","компл.",6,5000,30000,5000,30000],["22","Сертификация ДГУ","компл.",1,20000,0,20000,20000],["23","Транспортные расходы","компл.",1,80000,0,80000,80000]]
+ .map(a=>({num:a[0],name:a[1],type:'',unit:a[2],qty:a[3],wp:a[4],ws:a[5],mp:a[6],ms:a[7],total:a[5]+a[7],excluded:false}))}];
+
+
+/* ============ Excel (.xlsx): свой парсер с формулами ============
+   SheetJS выбрасывает ячейки, у которых формула есть, а кэшированного
+   значения нет (<v></v>) — так в смете ГТЛС терялись количества =G4*2.
+   Поэтому .xlsx читаем сами тем же unzip, что и .docx, и вычисляем формулы.
+   SheetJS остаётся для старых .xls и .csv. */
+function colToNum(col){let n=0;for(const ch of col)n=n*26+(ch.charCodeAt(0)-64);return n-1;}
+async function parseXlsx(buf){
+  const dec=new TextDecoder('utf-8');
+  let sheetPath='xl/worksheets/sheet1.xml';
+  try{
+    const wbXml=dec.decode(await unzipEntry(buf,'xl/workbook.xml'));
+    const relsXml=dec.decode(await unzipEntry(buf,'xl/_rels/workbook.xml.rels'));
+    const idM=wbXml.match(/<sheet[^>]*r:id="([^"]+)"/);
+    if(idM){
+      const relM=relsXml.match(new RegExp('Id="'+idM[1]+'"[^>]*Target="([^"]+)"'));
+      if(relM)sheetPath=relM[1].startsWith('/')?relM[1].slice(1)
+        :(relM[1].startsWith('xl/')?relM[1]:'xl/'+relM[1].replace(/^\.\//,''));}
+  }catch(e){/* берём sheet1.xml по умолчанию */}
+  let shared=[];
+  try{
+    const ssXml=dec.decode(await unzipEntry(buf,'xl/sharedStrings.xml'));
+    shared=[...ssXml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m=>xmlText(m[1]));
+  }catch(e){shared=[];}
+  const xml=dec.decode(await unzipEntry(buf,sheetPath));
+  const cells={};let maxR=0,maxC=0;
+  const cellRe=/<c\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;let m;
+  while((m=cellRe.exec(xml))!==null){
+    const attrs=m[1],inner=m[2]||'';
+    const refM=attrs.match(/\br="([A-Z]+)(\d+)"/);if(!refM)continue;
+    const ref=refM[1]+refM[2],r=+refM[2]-1,c=colToNum(refM[1]);
+    const tM=attrs.match(/\bt="([^"]+)"/),type=tM?tM[1]:'n';
+    const fM=inner.match(/<f[^>]*>([^<]*)<\/f>/);
+    const vM=inner.match(/<v>([^<]*)<\/v>/);
+    let v=null;
+    if(type==='s'&&vM)v=shared[parseInt(vM[1],10)]??null;
+    else if(type==='inlineStr')v=xmlText(inner);
+    else if(type==='str'&&vM)v=xmlText(vM[1]);
+    else if(vM&&vM[1].trim()!=='')v=parseNum(vM[1]);
+    cells[ref]={v,f:fM?fM[1]:null};
+    if(r>maxR)maxR=r;if(c>maxC)maxC=c;}
+  if(!Object.keys(cells).length)throw new Error('в Excel-файле нет данных на первом листе');
+  const cache={};
+  function cellVal(ref,depth){
+    if(ref in cache)return cache[ref];
+    const cell=cells[ref];let v=cell?cell.v:null;
+    if((v===undefined||v===null)&&cell&&cell.f&&(depth||0)<30){
+      try{v=evalFormula(String(cell.f),depth||0);}catch(e){v=null;}}
+    cache[ref]=(v===undefined?null:v);return cache[ref];}
+  function evalFormula(f,depth){
+    let expr=f.replace(/^=/,'').replace(/;/g,',');
+    expr=expr.replace(/SUM\(\s*\$?([A-Z]+)\$?(\d+)\s*:\s*\$?([A-Z]+)\$?(\d+)\s*\)/gi,(mm,c1,r1,c2,r2)=>{
+      let sum=0;
+      for(let r=Math.min(+r1,+r2);r<=Math.max(+r1,+r2);r++)
+        for(let c=colToNum(c1);c<=colToNum(c2);c++){
+          let col='',x=c+1;while(x>0){const rem=(x-1)%26;col=String.fromCharCode(65+rem)+col;x=Math.floor((x-1)/26);}
+          const v=cellVal(col+r,depth+1);if(typeof v==='number')sum+=v;}
+      return '('+sum+')';});
+    expr=expr.replace(/\$?([A-Z]+)\$?(\d+)/g,(mm,col,row)=>{
+      const v=cellVal(col+row,depth+1);
+      return '('+(typeof v==='number'?v:0)+')';});
+    if(!/^[0-9.+\-*/()\s]+$/.test(expr))throw new Error('unsupported formula');
+    const v=Function('"use strict";return('+expr+')')();
+    return (typeof v==='number'&&isFinite(v))?v:null;}
+  const rows=[];
+  for(let r=0;r<=maxR;r++){const row=[];
+    for(let c=0;c<=maxC;c++){
+      let col='',x=c+1;while(x>0){const rem=(x-1)%26;col=String.fromCharCode(65+rem)+col;x=Math.floor((x-1)/26);}
+      row.push(cellVal(col+(r+1),0));}
+    rows.push(row);}
+  return rows;}
+
 function handleFile(file){
   if(!file)return;
+  const name=(file.name||'').toLowerCase();
   const rd=new FileReader();
+  rd.onerror=()=>setStatus('err','Не удалось прочитать файл.');
+  if(name.endsWith('.docx')){
+    rd.onload=async e=>{try{
+        const parsed=await parseDocx(e.target.result);
+        const note=prepareFromFile(parsed.rows,parsed,file.name);
+        parseRows(parsed.rows,note);
+      }catch(err){setStatus('err','Не удалось прочитать Word-файл: '+err.message);}};
+    rd.readAsArrayBuffer(file);return;}
+  if(name.endsWith('.doc')){
+    setStatus('err','Старый формат .doc не поддерживается. Сохраните файл как .docx или Excel и загрузите снова.');return;}
+  if(name.endsWith('.xlsx')){
+    rd.onload=async e=>{
+      try{
+        const rows=await parseXlsx(e.target.result);
+        const note=prepareFromFile(rows,null,file.name);
+        parseRows(rows,note);return;
+      }catch(err1){
+        if(typeof XLSX==='undefined'){
+          setStatus('err','Не удалось прочитать Excel-файл: '+err1.message);return;}
+        try{
+          const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
+          const rows=sheetRowsWithFormulas(wb.Sheets[wb.SheetNames[0]]);
+          const note=prepareFromFile(rows,null,file.name);
+          parseRows(rows,note);
+        }catch(err){setStatus('err','Не удалось прочитать файл: '+err.message);}}};
+    rd.readAsArrayBuffer(file);return;}
+  if(typeof XLSX==='undefined'){
+    setStatus('err','Не загрузилась библиотека Excel (нужен интернет при первом открытии). Проверьте соединение и обновите страницу.');return;}
   rd.onload=e=>{try{
       const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
       const ws=wb.Sheets[wb.SheetNames[0]];
       const rows=sheetRowsWithFormulas(ws);
-      parseRows(rows);
+      const note=prepareFromFile(rows,null,file.name);
+      parseRows(rows,note);
     }catch(err){setStatus('err','Не удалось прочитать файл: '+err.message);}};
-  rd.onerror=()=>setStatus('err','Не удалось прочитать файл.');
   rd.readAsArrayBuffer(file);}
 function useSample(){
   sections=cloneSections(DEFAULT_SECTIONS);
-  S=Object.assign({},DEFAULTS);renderFields();
-  setStatus('ok','Загружен пример — то самое КП для ООО «ГТЛС». Замените смету своим Excel-файлом и поменяйте клиента слева.');
+  S=Object.assign({},DEFAULTS);renderFields();syncPresetSelect();
+  setStatus('ok','Загружен пример — то самое КП для ООО «ГТЛС». Замените смету своим файлом Excel или Word и поменяйте клиента слева.');
+  refresh();}
+function useSampleAero(){
+  sections=cloneSections(AERO_SECTIONS);
+  S=Object.assign({},DEFAULTS);applyPreset('aero',{silent:true,forceExample:true});
+  setStatus('ok','Загружен пример — КП аэрозольного пожаротушения для ООО «СМС». Замените смету своим файлом Excel или Word и поменяйте клиента слева.');
   refresh();}
 function exportJSON(){
-  const blob=new Blob([JSON.stringify({S,partners},null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({preset:S.preset,S,partners},null,2)],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
   a.download='luch-kp-nastroyki.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
 function importJSON(file){
   const rd=new FileReader();
   rd.onload=e=>{try{const d=JSON.parse(e.target.result);
       S=Object.assign({},DEFAULTS,d.S||{});
+      if(d.preset&&PRESETS[d.preset])S.preset=d.preset;
+      if(!PRESETS[S.preset])S.preset='antifire';
       partners=normalizePartners(d.partners);
-      renderFields();renderPartners();refresh();
+      renderFields();renderPartners();syncPresetSelect();refresh();
       setStatus('ok','Настройки и партнёры импортированы.');
     }catch(err){setStatus('err','Не удалось импортировать: '+err.message);}};
   rd.readAsText(file);}
 
 /* ============ Инициализация ============ */
 loadDraft();
-renderFields();renderPartners();refresh();
+if(!PRESETS[S.preset])S.preset='antifire';
+renderFields();renderPartners();syncPresetSelect();refresh();
 const drop=$('drop'),fileInput=$('fileInput');
 drop.onclick=()=>fileInput.click();
 fileInput.onchange=()=>handleFile(fileInput.files[0]);
@@ -1009,9 +1467,11 @@ fileInput.onchange=()=>handleFile(fileInput.files[0]);
 ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
 drop.addEventListener('drop',e=>handleFile(e.dataTransfer.files[0]));
 $('btnSample').onclick=useSample;
+$('btnSampleAero').onclick=useSampleAero;
+$('presetSelect').onchange=e=>applyPreset(e.target.value);
 $('btnReset').onclick=()=>{if(!confirm('Сбросить смету, настройки и партнёров к исходным?'))return;
   S=Object.assign({},DEFAULTS);sections=cloneSections(DEFAULT_SECTIONS);partners=clonePartners(DEFAULT_PARTNERS);localStorage.removeItem(LS_KEY);
-  renderFields();renderPartners();hideMapper();setStatus('info','Всё сброшено.');refresh();};
+  renderFields();renderPartners();syncPresetSelect();hideMapper();setStatus('info','Всё сброшено.');refresh();};
 $('btnAddPartner').onclick=()=>{partners.push({name:'',logo:''});renderPartners();refresh();
   const inputs=document.querySelectorAll('[data-partner]');
   if(inputs.length)inputs[inputs.length-1].focus();};
@@ -1022,7 +1482,7 @@ $('btnPdf').onclick=printExactPDF;
 $('btnPrint').onclick=printExactPDF;
 window.addEventListener('resize',scaleDocument);
 if(sections.length)setStatus('info','Восстановлен черновик из этого браузера: позиций — '
-  +sections.reduce((a,s)=>a+s.rows.length,0)+'. Загрузите новый Excel, чтобы заменить смету.');
+  +sections.reduce((a,s)=>a+s.rows.length,0)+'. Загрузите новую смету Excel или Word, чтобы заменить её.');
 </script>
 </body>
 </html>
