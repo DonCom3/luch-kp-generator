@@ -56,19 +56,20 @@ body{margin:0;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;backg
 #previewRoot{width:100%}
 .doc-frame-wrap{position:relative;width:100%;overflow:hidden;margin:0 auto}
 #docFrame{position:absolute;left:50%;top:0;width:210mm;height:2376mm;border:0;background:transparent;transform-origin:top center}
-.estimate-editor{max-width:980px;margin:26px auto 0;background:#fff;color:#161a20;border-radius:14px;padding:20px;overflow-x:auto}
+.estimate-editor{max-width:980px;margin:26px auto 0;background:#fff;color:#161a20;color-scheme:light;border-radius:14px;padding:20px;overflow-x:auto}
 .estimate-editor h3{margin:18px 0 10px}.estimate-editor .smallnote{color:#626b76;font-size:13px;line-height:1.5}
-table.est{width:100%;border-collapse:collapse;font-size:12px;background:#fff}
+table.est{width:100%;border-collapse:collapse;font-size:12px;background:#fff;color:#161a20}
 table.est th,table.est td{border:1px solid #e5e7eb;padding:6px 7px;vertical-align:top;line-height:1.35}
+table.est td{color:#161a20;background:#fff}
 table.est th{background:#161c24;color:#fff;font-size:11.5px}
 table.est td.num,table.est th.num{text-align:right;white-space:nowrap}
 table.est tr.tot td{background:#f3f4f6;font-weight:700}
-table.est tr.excl td{color:#b0b6bd;text-decoration:line-through}
-table.est [contenteditable]{outline:none}table.est [contenteditable]:focus{background:#fff3cd}
+table.est tr.excl td{color:#6b7280;text-decoration:line-through}
+table.est [contenteditable]{outline:none;color:#161a20}table.est [contenteditable]:focus{background:#fff3cd;color:#161a20}
 .rowbtns{white-space:nowrap}
-.rowbtns button{border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer;padding:2px 7px;font-size:12px;margin-left:3px}
+.rowbtns button{border:1px solid #d1d5db;background:#fff;color:#161a20;border-radius:6px;cursor:pointer;padding:2px 7px;font-size:12px;margin-left:3px}
 .addrow{margin:8px 0 18px}
-.addrow button{border:1px dashed #d1d5db;background:#fff;border-radius:8px;padding:7px 14px;cursor:pointer;font-size:13px}
+.addrow button{border:1px dashed #d1d5db;background:#fff;color:#161a20;border-radius:8px;padding:7px 14px;cursor:pointer;font-size:13px}
 .empty{text-align:center;color:var(--mut);padding:90px 20px;font-size:16px;line-height:1.7}
 .empty .big{font-size:54px}
 @media(max-width:1100px){.layout{flex-direction:column}.panel{width:100%;flex:none;max-height:none;position:static}.preview{max-height:none;padding:12px}.toolbar .btn{padding:10px 14px}.estimate-editor{padding:14px}}
