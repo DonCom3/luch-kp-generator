@@ -120,7 +120,24 @@ table.est [contenteditable]{outline:none}table.est [contenteditable]:focus{backg
   <div class="toolbar">
     <div class="info" id="toolbarInfo">КП для ООО «ГТЛС» — пример по умолчанию</div>
     <button class="btn ghost" id="btnPrint">Печать</button>
+    <button class="btn ghost" id="btnSmart">Умная ссылка</button>
     <button class="btn primary" id="btnPdf">Скачать PDF</button>
+  </div>
+    <div id="smartPanel" style="display:none;max-width:980px;margin:0 auto 18px;background:#22262a;border:1px solid #454b52;border-radius:12px;padding:16px">
+    <div style="font-weight:700;margin-bottom:6px">Умная ссылка для клиента</div>
+    <p class="small" style="margin:0 0 10px">Клиент откроет КП как веб-страницу в том же дизайне, а вам на почту придёт уведомление об открытии, просмотре блоков и скачивании PDF. Метка — отдельный получатель: например, <b>gtls-korogodsky</b>. Для другого человека сделайте ссылку с другой меткой — так видно, чью ссылку переслали.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="smartLabel" placeholder="Метка получателя, напр. gtls-korogodsky" style="flex:1;min-width:220px;padding:10px;border-radius:8px;border:1px solid #454b52;background:#1b1e21;color:#fff;font-size:14px">
+      <button class="btn primary" id="btnMakeSmart" style="width:auto;margin:0;padding:10px 18px">Сделать ссылку</button>
+    </div>
+    <div id="smartBox" style="display:none;margin-top:10px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <input id="smartUrl" readonly style="flex:1;min-width:220px;padding:10px;border-radius:8px;border:1px solid #454b52;background:#1b1e21;color:#9ca3af;font-size:12px">
+        <button class="btn ghost" id="btnCopySmart" style="width:auto;margin:0;padding:10px 18px">Копировать</button>
+      </div>
+      <p class="small" id="smartLen" style="margin:8px 0 0"></p>
+      <p class="small" style="margin:6px 0 0;color:#fbbf24">⚠ Ссылка длинная, и все данные КП (клиент, цены, смета) зашиты прямо в неё: любой, у кого есть ссылка, увидит это КП. Не отправляйте её лишним людям и не публикуйте.</p>
+    </div>
   </div>
   <div id="previewRoot"></div>
   <div id="estimateEditor"></div>
@@ -1152,6 +1169,81 @@ function refresh(save=true){renderPreview();renderTotalsBox();if(save)saveDraft(
 function setStatus(type,msg){const el=$('status');el.className='status '+type;el.textContent=msg;}
 
 /* ============ PDF: печать точного HTML эталона ============ */
+/* ============ Умная ссылка: кодирование состояния КП ============ */
+const NOTIFY_EMAIL='kvv@luchsg.ru';
+const SMART_LINK_BASE='https://doncom3.github.io/luch-kp-generator/kp.html';
+function smartState(){
+  const base=Object.assign({},DEFAULTS,(PRESETS[S.preset]||PRESETS.antifire).fields);
+  const diff={};
+  Object.keys(S).forEach(k=>{if(JSON.stringify(S[k])!==JSON.stringify(base[k]))diff[k]=S[k];});
+  const trimRow=r=>{
+    const a=[r.num||'',r.name||'',r.type||'',r.unit||'',r.qty,r.wp,r.ws,r.mp,r.ms,r.excluded?1:0];
+    while(a.length&& (a[a.length-1]===0||a[a.length-1]===''||a[a.length-1]==null))a.pop();
+    return a;};
+  return {v:1,preset:S.preset,diff,
+    sections:sections.map(s=>[s.title,s.rows.map(trimRow)]),
+    partners:partners.map(p=>{
+      const d=DEFAULT_PARTNERS.find(x=>x.name===(p.name||'').trim());
+      return (p.logo&&(!d||d.logo!==p.logo))?[p.name,p.logo]:[p.name];})};
+}
+function applySmartState(st){
+  if(!st||st.v!==1)throw new Error('Неизвестный формат данных ссылки');
+  const preset=PRESETS[st.preset]?st.preset:'antifire';
+  S=Object.assign({},DEFAULTS,PRESETS[preset].fields,st.diff||{});
+  S.preset=preset;
+  sections=(st.sections||[]).map(([title,rows])=>({title,rows:(rows||[]).map(a=>({
+    num:a[0]||'',name:a[1]||'',type:a[2]||'',unit:a[3]||'',qty:a[4]==null?null:a[4],
+    wp:a[5]==null?null:a[5],ws:a[6]==null?null:a[6],mp:a[7]==null?null:a[7],ms:a[8]==null?null:a[8],
+    excluded:!!a[9]}))}));
+  partners=normalizePartners((st.partners||[]).map(a=>({name:a[0]||'',logo:a[1]||''})));
+}
+const b64urlEncode=buf=>{let s='';const b=new Uint8Array(buf);
+  for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));
+  return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');};
+const b64urlDecode=str=>{const s=str.replace(/-/g,'+').replace(/_/g,'/');
+  const bin=atob(s+'='.repeat((4-s.length%4)%4));
+  const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b;};
+async function encodeSmartData(state){
+  const bytes=new TextEncoder().encode(JSON.stringify(state));
+  if(typeof CompressionStream!=='undefined'){
+    try{
+      const stream=new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'));
+      const buf=await new Response(stream).arrayBuffer();
+      return 'z.'+b64urlEncode(buf);
+    }catch(e){/* fallback ниже */}
+  }
+  return 'r.'+b64urlEncode(bytes);
+}
+async function decodeSmartData(data){
+  const dot=data.indexOf('.');if(dot<0)throw new Error('Битые данные ссылки');
+  const kind=data.slice(0,dot),payload=b64urlDecode(data.slice(dot+1));
+  let bytes=payload;
+  if(kind==='z'){
+    if(typeof DecompressionStream==='undefined')throw new Error('Браузер не умеет распаковывать ссылку');
+    const stream=new Blob([payload]).stream().pipeThrough(new DecompressionStream('deflate'));
+    bytes=new Uint8Array(await new Response(stream).arrayBuffer());
+  }else if(kind!=='r')throw new Error('Битые данные ссылки');
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+/* ============ Умная ссылка из генератора ============ */
+async function makeSmartLink(){
+  const label=($('smartLabel').value||'').trim().replace(/\s+/g,'-');
+  if(!sections.length){setStatus('err','Сначала загрузите смету или нажмите «Пример».');return;}
+  if(!label){setStatus('err','Укажите метку получателя, например gtls-korogodsky.');$('smartLabel').focus();return;}
+  const data=await encodeSmartData(smartState());
+  const url=SMART_LINK_BASE+'?c='+encodeURIComponent(label)+'#d='+data;
+  $('smartUrl').value=url;
+  $('smartBox').style.display='block';
+  $('smartLen').textContent='Длина ссылки: '+url.length+' символов. Одна метка — один получатель: для другого человека сделайте ссылку с другой меткой, тогда будет видно, чью ссылку переслали.';
+  setStatus('ok','Умная ссылка готова. Отправьте её клиенту вместо файла: при открытии придёт письмо на '+NOTIFY_EMAIL+'.');
+}
+async function copySmartLink(){
+  const url=$('smartUrl').value;if(!url)return;
+  try{await navigator.clipboard.writeText(url);setStatus('ok','Ссылка скопирована.');}
+  catch(e){$('smartUrl').select();document.execCommand('copy');setStatus('ok','Ссылка скопирована.');}
+}
+
 function printExactPDF(){
   if(!sections.length){setStatus('err','Сначала загрузите смету или нажмите «Пример сметы».');return;}
   const w=warnings();
@@ -1479,6 +1571,9 @@ $('btnExport').onclick=exportJSON;
 $('btnImport').onclick=()=>$('importInput').click();
 $('importInput').onchange=e=>importJSON(e.target.files[0]);
 $('btnPdf').onclick=printExactPDF;
+$('btnSmart').onclick=()=>{const p=$('smartPanel');p.style.display=p.style.display==='none'?'block':'none';if(p.style.display==='block')$('smartLabel').focus();};
+$('btnMakeSmart').onclick=makeSmartLink;
+$('btnCopySmart').onclick=copySmartLink;
 $('btnPrint').onclick=printExactPDF;
 window.addEventListener('resize',scaleDocument);
 if(sections.length)setStatus('info','Восстановлен черновик из этого браузера: позиций — '
