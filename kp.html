@@ -794,7 +794,9 @@ async function initKp(){
   frame.addEventListener('load',scaleKp);
   const tel='tel:+'+String(S.phone||'').replace(/\D/g,'');
   document.getElementById('btnCall').href=tel;
-  document.getElementById('btnMail').href='mailto:'+(S.email||NOTIFY_EMAIL)+'?subject='+encodeURIComponent('Коммерческое предложение'+(S.client?' — '+S.client:''));
+  const mailTo=(S.email||'').trim(), mailBtn=document.getElementById('btnMail');
+  mailBtn.href=mailTo?'mailto:'+mailTo+'?subject='+encodeURIComponent('Коммерческое предложение'+(S.client?' — '+S.client:'')):'#';
+  mailBtn.style.display=mailTo?'':'none';
   document.getElementById('btnPdf').onclick=printKp;
   document.getElementById('btnCall').addEventListener('click',()=>trackClick('нажали «Позвонить»'));
   document.getElementById('btnMail').addEventListener('click',()=>trackClick('нажали «Написать»'));
